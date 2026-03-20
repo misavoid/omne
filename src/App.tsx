@@ -1,0 +1,123 @@
+import { useEffect, useMemo, useState, useCallback } from "react";
+import Sidebar from "./components/Sidebar";
+import RuntimeView, { RuntimeTab } from "./components/RuntimeView";
+import LogsView from "./components/LogsView";
+import UrlsView from "./components/UrlsView";
+import ProcessesView from "./components/ProcessesView";
+import GitView from "./components/GitView";
+import {
+  addRuntime,
+  initializeRuntimeStore,
+  refreshGitState,
+  refreshStatuses,
+  removeUrl,
+  setActiveRuntime,
+  startRuntime,
+  stopRuntime,
+  addUrl,
+  useRuntimeStore,
+} from "./state/runtimeStore";
+import "./App.css";
+
+type TabName = RuntimeTab;
+
+function App() {
+  const runtimes = useRuntimeStore((s) => s.runtimes);
+  const activeRuntimeId = useRuntimeStore((s) => s.activeRuntimeId);
+  const isReady = useRuntimeStore((s) => s.isReady);
+  const [activeTab, setActiveTab] = useState<TabName>("logs");
+
+  useEffect(() => {
+    initializeRuntimeStore();
+  }, []);
+
+  useEffect(() => {
+    setActiveTab("logs");
+  }, [activeRuntimeId]);
+
+  const activeRuntime = useMemo(
+    () => runtimes.find((runtime) => runtime.id === activeRuntimeId),
+    [runtimes, activeRuntimeId],
+  );
+
+  const handleRefreshGit = useCallback(
+    (id: string) => refreshGitState(id),
+    [],
+  );
+
+  const handleTabChange = (tab: TabName) => {
+    setActiveTab(tab);
+    if (tab === "git" && activeRuntimeId) {
+      handleRefreshGit(activeRuntimeId);
+    }
+  };
+
+  return (
+    <div className="app-shell">
+      <Sidebar
+        runtimes={runtimes}
+        activeRuntimeId={activeRuntimeId}
+        onSelect={setActiveRuntime}
+        onAddProject={addRuntime}
+      />
+
+      <main className="main-panel">
+        {!isReady && <PanelMessage title="Loading runtimes..." />}
+
+        {isReady && !activeRuntime && (
+          <PanelMessage title="No projects" subtitle="Add a project to get started." />
+        )}
+
+        {isReady && activeRuntime && (
+          <RuntimeView
+            runtime={activeRuntime}
+            activeTab={activeTab}
+            onTabChange={handleTabChange}
+            onStart={startRuntime}
+            onStop={stopRuntime}
+            onRefreshStatus={() => refreshStatuses([activeRuntime.id])}
+            logsSlot={<LogsView logs={activeRuntime.logs} />}
+            urlsSlot={
+              <UrlsView
+                urls={activeRuntime.urls}
+                onAdd={(url) => addUrl(activeRuntime.id, url)}
+                onRemove={(url) => removeUrl(activeRuntime.id, url)}
+              />
+            }
+            processesSlot={
+              <ProcessesView
+                processes={activeRuntime.processes}
+                status={activeRuntime.status}
+                onStart={() => startRuntime(activeRuntime.id)}
+                onStop={() => stopRuntime(activeRuntime.id)}
+              />
+            }
+            gitSlot={
+              <GitView
+                git={activeRuntime.git}
+                onRefresh={() => handleRefreshGit(activeRuntime.id)}
+                repoPath={activeRuntime.path}
+              />
+            }
+          />
+        )}
+      </main>
+    </div>
+  );
+}
+
+type PanelMessageProps = {
+  title: string;
+  subtitle?: string;
+};
+
+function PanelMessage({ title, subtitle }: PanelMessageProps) {
+  return (
+    <div className="panel-message">
+      <h2>{title}</h2>
+      {subtitle && <p>{subtitle}</p>}
+    </div>
+  );
+}
+
+export default App;
