@@ -106,7 +106,7 @@ describe("FilesView", () => {
     );
 
     fireEvent.click(screen.getByLabelText("Refresh file tree"));
-    expect(onRefresh).toHaveBeenCalledWith(".", { force: true });
+    expect(onRefresh).toHaveBeenLastCalledWith(".", { force: true });
   });
 
   it("requests deeper listing when expanding a truncated directory", () => {
@@ -176,5 +176,28 @@ describe("FilesView", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /copy path/i }));
     await waitFor(() => expect(writeTextMock).toHaveBeenCalledWith("/Users/me/project/src/index.ts"));
+  });
+
+  it("toggles IDE mode layout", () => {
+    const tree = buildTree();
+    const { container } = render(
+      <FilesView
+        runtimeId="rt-1"
+        runtimePath="/Users/me/project"
+        tree={tree}
+        loadingPaths={{ ".": false }}
+        errors={{}}
+        previewLoading={false}
+        onRefresh={vi.fn()}
+        onPreview={vi.fn()}
+      />,
+    );
+
+    const root = container.querySelector(".files-view");
+    expect(root?.classList.contains("ide-mode")).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "IDE Mode" }));
+    expect(root?.classList.contains("ide-mode")).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Exit IDE Mode" }));
+    expect(root?.classList.contains("ide-mode")).toBe(false);
   });
 });

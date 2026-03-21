@@ -53,7 +53,20 @@ pub struct FilePreview {
 }
 
 #[tauri::command]
-pub fn list_files(args: ListFilesArgs) -> Result<FileNode, String> {
+pub async fn list_files(args: ListFilesArgs) -> Result<FileNode, String> {
+    tauri::async_runtime::spawn_blocking(move || list_files_internal(args))
+        .await
+        .map_err(|err| err.to_string())?
+}
+
+#[tauri::command]
+pub async fn read_file(args: ReadFileArgs) -> Result<FilePreview, String> {
+    tauri::async_runtime::spawn_blocking(move || read_file_internal(args))
+        .await
+        .map_err(|err| err.to_string())?
+}
+
+fn list_files_internal(args: ListFilesArgs) -> Result<FileNode, String> {
     let base = canonicalize_existing(&args.relative_to)?;
     let root = resolve_with_base(&args.root, &base)?;
     if !root.exists() {
@@ -63,8 +76,7 @@ pub fn list_files(args: ListFilesArgs) -> Result<FileNode, String> {
     build_node(&root, &base, depth)
 }
 
-#[tauri::command]
-pub fn read_file(args: ReadFileArgs) -> Result<FilePreview, String> {
+fn read_file_internal(args: ReadFileArgs) -> Result<FilePreview, String> {
     let base = canonicalize_existing(&args.relative_to)?;
     let target = resolve_with_base(&args.path, &base)?;
     if !target.exists() {
@@ -240,7 +252,7 @@ mod tests {
             depth: Some(1),
         };
 
-        let result = list_files(args);
+        let result = list_files_internal(args);
         assert!(result.is_err());
     }
 
@@ -259,7 +271,7 @@ mod tests {
             max_bytes: Some(1024),
         };
 
-        let result = read_file(args);
+        let result = read_file_internal(args);
         assert!(result.is_err());
     }
 }

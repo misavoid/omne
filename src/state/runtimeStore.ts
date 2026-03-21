@@ -364,8 +364,8 @@ export async function fetchFileTree(
       fetchedAt: { ...prev.fetchedAt, [normalizedPath]: Date.now() },
     }));
   } catch (error) {
-    const message =
-      error instanceof Error ? error.message : "Failed to load files.";
+    const message = toErrorMessage(error, "Failed to load files.");
+    console.error("Failed to load files", { runtimeId, relativePath: normalizedPath, error });
     updateFilesState(runtimeId, (prev) => ({
       ...prev,
       loadingPaths: { ...prev.loadingPaths, [normalizedPath]: false },
@@ -409,8 +409,8 @@ export async function fetchFilePreview(
       previewError: undefined,
     }));
   } catch (error) {
-    const message =
-      error instanceof Error ? error.message : "Failed to preview file.";
+    const message = toErrorMessage(error, "Failed to preview file.");
+    console.error("Failed to preview file", { runtimeId, relativePath: normalizedPath, error });
     updateFilesState(runtimeId, (prev) => ({
       ...prev,
       previewLoading: false,
@@ -504,6 +504,20 @@ function mergeFileTree(existing: FileNode | undefined, relativePath: string, inc
   }
   const { node, changed } = replaceNode(existing, normalized, incoming);
   return changed ? node : existing;
+}
+
+function toErrorMessage(error: unknown, fallback: string) {
+  if (error instanceof Error) {
+    return error.message || fallback;
+  }
+  if (typeof error === "string") {
+    return error;
+  }
+  try {
+    return JSON.stringify(error);
+  } catch {
+    return fallback;
+  }
 }
 
 function replaceNode(node: FileNode, target: string, incoming: FileNode): { node: FileNode; changed: boolean } {

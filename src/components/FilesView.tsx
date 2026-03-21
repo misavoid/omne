@@ -59,21 +59,21 @@ function FilesView({
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState("");
   const [actionTarget, setActionTarget] = useState<string | null>(null);
+  const [ideMode, setIdeMode] = useState(false);
 
   useEffect(() => {
     setExpanded(new Set(["."]));
     setSelectedPath(null);
     setSearchTerm("");
     setActionTarget(null);
+    setIdeMode(false);
   }, [runtimeId]);
 
   const rootLoading = Boolean(loadingPaths["."]);
 
   useEffect(() => {
-    if (!tree && !rootLoading) {
-      onRefresh(".", { force: false });
-    }
-  }, [tree, rootLoading, onRefresh, runtimeId]);
+    onRefresh(".", { force: true });
+  }, [runtimeId, onRefresh]);
 
   useEffect(() => {
     const handleClick = () => setActionTarget(null);
@@ -178,7 +178,7 @@ function FilesView({
   const searchActive = Boolean(searchTerm.trim());
 
   return (
-    <div className="files-view">
+    <div className={`files-view ${ideMode ? "ide-mode" : ""}`}>
       <div className="files-toolbar">
         <input
           type="search"
@@ -194,6 +194,14 @@ function FilesView({
           disabled={rootLoading}
         >
           Refresh tree
+        </button>
+        <button
+          type="button"
+          className="ghost-button ide-toggle"
+          aria-pressed={ideMode}
+          onClick={() => setIdeMode((value) => !value)}
+        >
+          {ideMode ? "Exit IDE Mode" : "IDE Mode"}
         </button>
       </div>
       <div className="files-body">
@@ -224,7 +232,13 @@ function FilesView({
             </ul>
           )}
         </div>
-        <div className="preview-pane">
+        <div className={`preview-pane ${ideMode ? "expanded" : ""}`}>
+          <div className="preview-header">
+            <div className="preview-path" title={selectedPath ?? "No file selected"}>
+              {selectedPath ?? "No file selected"}
+            </div>
+            <span className="preview-mode-label">{ideMode ? "IDE mode" : "Compact mode"}</span>
+          </div>
           <div className="preview-toolbar">
             <button type="button" onClick={() => handleOpenEntry(selectedPath)} disabled={!selectedPath}>
               Open externally
@@ -254,6 +268,10 @@ function FilesView({
             )}
             {!previewLoading && preview && !previewError && (
               <>
+                <div className="preview-meta">
+                  <span>{preview.relativePath}</span>
+                  {preview.truncated && <span className="preview-meta-badge">Truncated</span>}
+                </div>
                 {preview.truncated && (
                   <p className="files-status warning">
                     Showing first 64 KB. Open externally for the full file.
