@@ -352,9 +352,11 @@ export async function fetchFileTree(
 
   try {
     const result = await invoke<FileNode>("list_files", {
-      root: normalizedPath,
-      relative_to: runtime.path,
-      depth: options?.depth ?? 2,
+      args: {
+        root: normalizedPath,
+        relative_to: runtime.path,
+        depth: options?.depth ?? 2,
+      },
     });
     updateFilesState(runtimeId, (prev) => ({
       ...prev,
@@ -399,8 +401,10 @@ export async function fetchFilePreview(
 
   try {
     const preview = await invoke<FilePreview>("read_file", {
-      path: normalizedPath,
-      relative_to: runtime.path,
+      args: {
+        path: normalizedPath,
+        relative_to: runtime.path,
+      },
     });
     updateFilesState(runtimeId, (prev) => ({
       ...prev,
