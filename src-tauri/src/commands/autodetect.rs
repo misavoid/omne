@@ -1,11 +1,4 @@
-use serde::Serialize;
 use std::path::PathBuf;
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DetectResult {
-    pub command: Option<String>,
-}
 
 #[tauri::command]
 pub fn detect_default_command(path: String) -> Result<Option<String>, String> {

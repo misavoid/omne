@@ -5,6 +5,7 @@ import LogsView from "./components/LogsView";
 import UrlsView from "./components/UrlsView";
 import ProcessesView from "./components/ProcessesView";
 import GitView from "./components/GitView";
+import FilesView from "./components/FilesView";
 import {
   addRuntime,
   initializeRuntimeStore,
@@ -16,6 +17,8 @@ import {
   stopRuntime,
   addUrl,
   useRuntimeStore,
+  fetchFileTree,
+  fetchFilePreview,
 } from "./state/runtimeStore";
 import "./App.css";
 
@@ -25,6 +28,9 @@ function App() {
   const runtimes = useRuntimeStore((s) => s.runtimes);
   const activeRuntimeId = useRuntimeStore((s) => s.activeRuntimeId);
   const isReady = useRuntimeStore((s) => s.isReady);
+  const filesState = useRuntimeStore((s) =>
+    s.activeRuntimeId ? s.files[s.activeRuntimeId] : undefined,
+  );
   const [activeTab, setActiveTab] = useState<TabName>("logs");
 
   useEffect(() => {
@@ -51,6 +57,26 @@ function App() {
       handleRefreshGit(activeRuntimeId);
     }
   };
+
+  const handleFileTreeRefresh = useCallback(
+    (relativePath = ".", options?: { force?: boolean }) => {
+      if (!activeRuntimeId) {
+        return;
+      }
+      fetchFileTree(activeRuntimeId, relativePath, options);
+    },
+    [activeRuntimeId],
+  );
+
+  const handleFilePreview = useCallback(
+    (relativePath: string) => {
+      if (!activeRuntimeId) {
+        return;
+      }
+      fetchFilePreview(activeRuntimeId, relativePath);
+    },
+    [activeRuntimeId],
+  );
 
   return (
     <div className="app-shell">
@@ -97,6 +123,20 @@ function App() {
                 git={activeRuntime.git}
                 onRefresh={() => handleRefreshGit(activeRuntime.id)}
                 repoPath={activeRuntime.path}
+              />
+            }
+            filesSlot={
+              <FilesView
+                runtimeId={activeRuntime.id}
+                runtimePath={activeRuntime.path}
+                tree={filesState?.tree}
+                loadingPaths={filesState?.loadingPaths}
+                errors={filesState?.errors}
+                preview={filesState?.preview}
+                previewLoading={filesState?.previewLoading}
+                previewError={filesState?.previewError}
+                onRefresh={handleFileTreeRefresh}
+                onPreview={handleFilePreview}
               />
             }
           />

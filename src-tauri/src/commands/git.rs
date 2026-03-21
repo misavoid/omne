@@ -32,7 +32,8 @@ fn collect_git_state(path: &str) -> Result<GitState, String> {
         });
     }
 
-    let branch = run_git_command(["rev-parse", "--abbrev-ref", "HEAD"], path).unwrap_or_else(|_| "unknown".into());
+    let branch = run_git_command(["rev-parse", "--abbrev-ref", "HEAD"], path)
+        .unwrap_or_else(|_| "unknown".into());
     let porcelain = run_git_command(["status", "--porcelain"], path).unwrap_or_default();
     let remote = run_git_command(["remote", "get-url", "origin"], path).ok();
 
@@ -60,7 +61,9 @@ fn run_git_command<const N: usize>(args: [&str; N], path: &str) -> Result<String
 
 fn normalize_remote(remote: &str) -> String {
     if remote.starts_with("git@github.com:") {
-        let repo = remote.trim_start_matches("git@github.com:").trim_end_matches(".git");
+        let repo = remote
+            .trim_start_matches("git@github.com:")
+            .trim_end_matches(".git");
         format!("https://github.com/{repo}")
     } else {
         remote.trim_end_matches(".git").to_string()

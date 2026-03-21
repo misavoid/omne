@@ -14,6 +14,8 @@ pub fn run() {
             commands::persistence::load_runtimes,
             commands::persistence::save_runtimes,
             commands::autodetect::detect_default_command,
+            commands::files::list_files,
+            commands::files::read_file,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

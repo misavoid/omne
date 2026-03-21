@@ -401,3 +401,185 @@ input {
   color: #ff4e50;
   font-size: 0.85rem;
 }
+
+.files-view {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  height: 100%;
+}
+
+.files-toolbar {
+  display: flex;
+  gap: 0.75rem;
+  align-items: center;
+}
+
+.files-body {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(240px, 0.4fr) 1fr;
+  gap: 1rem;
+  min-height: 0;
+}
+
+.file-tree-pane,
+.preview-pane {
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 10px;
+  padding: 0.75rem;
+  background: rgba(7, 11, 24, 0.8);
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.file-tree {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font-size: 0.9rem;
+  overflow-y: auto;
+}
+
+.file-node-row {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.25rem 0.35rem;
+  border-radius: 6px;
+  cursor: pointer;
+  position: relative;
+}
+
+.file-node-row.selected {
+  background: rgba(92, 201, 255, 0.15);
+}
+
+.file-node-icon {
+  width: 1.2rem;
+}
+
+.file-node-name {
+  flex: 1;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+
+.file-node-badge {
+  font-size: 0.75rem;
+  padding: 0.1rem 0.4rem;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.file-node-badge.error {
+  background: rgba(255, 78, 80, 0.2);
+}
+
+.file-node-actions {
+  background: transparent;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 4px;
+  padding: 0 0.3rem;
+  color: inherit;
+}
+
+.file-node-menu {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  margin-top: 0.35rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  background: #0d1425;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 6px;
+  padding: 0.4rem;
+  z-index: 5;
+}
+
+.file-node-menu button {
+  border: none;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  padding: 0.2rem 0.4rem;
+  border-radius: 4px;
+}
+
+.file-node-menu button:hover {
+  background: rgba(92, 201, 255, 0.1);
+}
+
+.file-node-children {
+  list-style: none;
+  margin: 0;
+  padding-left: 1.25rem;
+  border-left: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.files-status {
+  font-size: 0.85rem;
+  opacity: 0.8;
+  margin: 0.25rem 0;
+}
+
+.files-status.error {
+  color: #ff4e50;
+  opacity: 1;
+}
+
+.files-status.warning {
+  color: #f1c40f;
+  opacity: 1;
+}
+
+.files-status.empty {
+  opacity: 0.6;
+}
+
+.preview-pane {
+  gap: 0.75rem;
+}
+
+.preview-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.preview-toolbar button {
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  background: rgba(255, 255, 255, 0.05);
+  color: inherit;
+  padding: 0.35rem 0.75rem;
+}
+
+.preview-toolbar button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.preview-body {
+  flex: 1;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: 8px;
+  background: #05080f;
+  padding: 0.75rem;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.preview-content {
+  margin: 0;
+  white-space: pre-wrap;
+  font-family: "JetBrains Mono", "SFMono-Regular", Menlo, monospace;
+  font-size: 0.85rem;
+  overflow-y: auto;
+  flex: 1;
+}

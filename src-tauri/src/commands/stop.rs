@@ -1,7 +1,7 @@
 use super::{AppState, LogPayload, RuntimeStatus, RuntimeStatusKind};
 use serde::Deserialize;
-use tauri::State;
 use sysinfo::{Pid, Signal, System};
+use tauri::State;
 
 #[derive(Deserialize)]
 pub struct StopArgs {
@@ -34,7 +34,11 @@ pub async fn stop_project(
     if let Some(child) = child {
         let mut child = child.lock().await;
         if let Err(err) = child.kill().await {
-            let _ = log_tx.send(LogPayload::new(&args.id, "system", format!("Failed to stop process: {err}")));
+            let _ = log_tx.send(LogPayload::new(
+                &args.id,
+                "system",
+                format!("Failed to stop process: {err}"),
+            ));
             return Err("Failed to kill process".into());
         }
     } else if let Some(pid) = external_pid {
@@ -65,10 +69,7 @@ fn kill_process_by_pid(pid: u32) -> Result<(), String> {
         .process(sys_pid)
         .ok_or_else(|| "Process not found".to_string())?;
 
-    let terminated = process
-        .kill_with(Signal::Term)
-        .unwrap_or(false)
-        || process.kill();
+    let terminated = process.kill_with(Signal::Term).unwrap_or(false) || process.kill();
 
     if terminated {
         Ok(())

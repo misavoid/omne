@@ -2,12 +2,14 @@ import { useSyncExternalStore } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { Event } from "@tauri-apps/api/event";
+import type { FileNode, FilePreview } from "../types/files";
 import type { RuntimeInstance, StoredRuntime } from "../types/runtime";
 
 type RuntimeStoreState = {
   runtimes: RuntimeInstance[];
   activeRuntimeId?: string;
   isReady: boolean;
+  files: Record<string, FilesState>;
 };
 
 type LogPayload = {
@@ -28,14 +30,26 @@ type GitState = {
   remoteUrl?: string;
 };
 
+type FilesState = {
+  tree?: FileNode;
+  loadingPaths: Record<string, boolean>;
+  errors: Record<string, string | undefined>;
+  fetchedAt: Record<string, number | undefined>;
+  preview?: FilePreview;
+  previewLoading: boolean;
+  previewError?: string;
+};
+
 type Listener = () => void;
 
 const MAX_LOG_LINES = 500;
+const FILE_TREE_REFRESH_THRESHOLD = 3_000;
 
 let state: RuntimeStoreState = {
   runtimes: [],
   activeRuntimeId: undefined,
   isReady: false,
+  files: {},
 };
 
 const listeners = new Set<Listener>();
@@ -76,6 +90,31 @@ function updateRuntime(
   }));
 }
 
+function defaultFilesState(): FilesState {
+  return {
+    tree: undefined,
+    loadingPaths: {},
+    errors: {},
+    fetchedAt: {},
+    preview: undefined,
+    previewLoading: false,
+    previewError: undefined,
+  };
+}
+
+function updateFilesState(runtimeId: string, mutator: (prev: FilesState) => FilesState) {
+  updateState((prev) => {
+    const current = prev.files[runtimeId] ?? defaultFilesState();
+    return {
+      ...prev,
+      files: {
+        ...prev.files,
+        [runtimeId]: mutator(current),
+      },
+    };
+  });
+}
+
 export async function initializeRuntimeStore() {
   if (initPromise) {
     return initPromise;
@@ -85,6 +124,7 @@ export async function initializeRuntimeStore() {
     const stored = await readPersistedRuntimes();
     const runtimes = stored.map(toRuntimeInstance);
     setState({
+      ...state,
       runtimes,
       activeRuntimeId: runtimes[0]?.id,
       isReady: true,
@@ -284,6 +324,101 @@ export async function refreshGitState(runtimeId: string) {
   }
 }
 
+export async function fetchFileTree(
+  runtimeId: string,
+  relativePath = ".",
+  options?: { force?: boolean; depth?: number },
+) {
+  const runtime = state.runtimes.find((entry) => entry.id === runtimeId);
+  if (!runtime) return;
+
+  const normalizedPath = normalizeRelativePath(relativePath);
+  const filesState = state.files[runtimeId];
+  const lastFetched = filesState?.fetchedAt[normalizedPath] ?? 0;
+  const isLoading = filesState?.loadingPaths[normalizedPath];
+  const requestedAt = Date.now();
+  if (
+    !options?.force &&
+    (isLoading || (lastFetched && requestedAt - lastFetched < FILE_TREE_REFRESH_THRESHOLD))
+  ) {
+    return;
+  }
+
+  updateFilesState(runtimeId, (prev) => ({
+    ...prev,
+    loadingPaths: { ...prev.loadingPaths, [normalizedPath]: true },
+    errors: { ...prev.errors, [normalizedPath]: undefined },
+  }));
+
+  try {
+    const result = await invoke<FileNode>("list_files", {
+      root: normalizedPath,
+      relative_to: runtime.path,
+      depth: options?.depth ?? 2,
+    });
+    updateFilesState(runtimeId, (prev) => ({
+      ...prev,
+      tree: mergeFileTree(prev.tree, normalizedPath, result),
+      loadingPaths: { ...prev.loadingPaths, [normalizedPath]: false },
+      errors: { ...prev.errors, [normalizedPath]: undefined },
+      fetchedAt: { ...prev.fetchedAt, [normalizedPath]: Date.now() },
+    }));
+  } catch (error) {
+    const message =
+      error instanceof Error ? error.message : "Failed to load files.";
+    updateFilesState(runtimeId, (prev) => ({
+      ...prev,
+      loadingPaths: { ...prev.loadingPaths, [normalizedPath]: false },
+      errors: { ...prev.errors, [normalizedPath]: message },
+    }));
+  }
+}
+
+export async function fetchFilePreview(
+  runtimeId: string,
+  relativePath: string,
+  options?: { force?: boolean },
+) {
+  const runtime = state.runtimes.find((entry) => entry.id === runtimeId);
+  if (!runtime) return;
+  const normalizedPath = normalizeRelativePath(relativePath);
+  const filesState = state.files[runtimeId];
+  if (
+    !options?.force &&
+    filesState?.previewLoading &&
+    filesState.preview?.relativePath === normalizedPath
+  ) {
+    return;
+  }
+
+  updateFilesState(runtimeId, (prev) => ({
+    ...prev,
+    previewLoading: true,
+    previewError: undefined,
+  }));
+
+  try {
+    const preview = await invoke<FilePreview>("read_file", {
+      path: normalizedPath,
+      relative_to: runtime.path,
+    });
+    updateFilesState(runtimeId, (prev) => ({
+      ...prev,
+      preview,
+      previewLoading: false,
+      previewError: undefined,
+    }));
+  } catch (error) {
+    const message =
+      error instanceof Error ? error.message : "Failed to preview file.";
+    updateFilesState(runtimeId, (prev) => ({
+      ...prev,
+      previewLoading: false,
+      previewError: message,
+    }));
+  }
+}
+
 export const runtimeActions = {
   initializeRuntimeStore,
   addRuntime,
@@ -294,6 +429,8 @@ export const runtimeActions = {
   addUrl,
   removeUrl,
   refreshGitState,
+  fetchFileTree,
+  fetchFilePreview,
 };
 
 function toRuntimeInstance(runtime: StoredRuntime): RuntimeInstance {
@@ -350,4 +487,48 @@ async function detectDefaultCommand(projectPath: string): Promise<string> {
     console.error("Failed to detect command", error);
     return "";
   }
+}
+
+function normalizeRelativePath(value: string): string {
+  if (!value) {
+    return ".";
+  }
+  const trimmed = value.replace(/^\.\/+/, "").replace(/\/+$/, "");
+  return trimmed.length ? trimmed : ".";
+}
+
+function mergeFileTree(existing: FileNode | undefined, relativePath: string, incoming: FileNode): FileNode {
+  const normalized = normalizeRelativePath(relativePath);
+  if (!existing || normalized === "." || existing.relativePath === normalized) {
+    return incoming;
+  }
+  const { node, changed } = replaceNode(existing, normalized, incoming);
+  return changed ? node : existing;
+}
+
+function replaceNode(node: FileNode, target: string, incoming: FileNode): { node: FileNode; changed: boolean } {
+  if (node.relativePath === target) {
+    return { node: incoming, changed: true };
+  }
+  if (!node.children || node.children.length === 0) {
+    return { node, changed: false };
+  }
+  let updated = false;
+  const children = node.children.map((child) => {
+    const result = replaceNode(child, target, incoming);
+    if (result.changed) {
+      updated = true;
+    }
+    return result.node;
+  });
+  if (!updated) {
+    return { node, changed: false };
+  }
+  return {
+    node: {
+      ...node,
+      children,
+    },
+    changed: true,
+  };
 }

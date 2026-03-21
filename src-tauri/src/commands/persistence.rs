@@ -26,10 +26,7 @@ pub fn save_runtimes(app: AppHandle, runtimes: Vec<StoredRuntime>) -> Result<(),
 }
 
 fn ensure_file_path(app: &AppHandle) -> Result<PathBuf, String> {
-    let config_dir = app
-        .path()
-        .app_config_dir()
-        .map_err(|err| err.to_string())?;
+    let config_dir = app.path().app_config_dir().map_err(|err| err.to_string())?;
     fs::create_dir_all(&config_dir).map_err(|err| err.to_string())?;
     Ok(config_dir.join(RUNTIMES_FILE))
 }

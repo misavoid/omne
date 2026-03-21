@@ -5,8 +5,9 @@ use std::sync::Arc;
 use tokio::process::Child;
 use tokio::sync::{broadcast, Mutex};
 
-pub mod git;
 pub mod autodetect;
+pub mod files;
+pub mod git;
 pub mod logs;
 pub mod persistence;
 pub mod start;

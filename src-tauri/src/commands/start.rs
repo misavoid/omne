@@ -42,9 +42,13 @@ pub async fn start_project(
     let pid = child.id();
     let shared_child: SharedChild = Arc::new(tokio::sync::Mutex::new(child));
 
-    let entry = processes
-        .entry(payload.id.clone())
-        .or_insert_with(|| RuntimeHandle::new(payload.id.clone(), PathBuf::from(&payload.path), payload.command.clone()));
+    let entry = processes.entry(payload.id.clone()).or_insert_with(|| {
+        RuntimeHandle::new(
+            payload.id.clone(),
+            PathBuf::from(&payload.path),
+            payload.command.clone(),
+        )
+    });
     entry.path = PathBuf::from(&payload.path);
     entry.command = payload.command.clone();
     entry.status = RuntimeStatusKind::Running;
@@ -62,9 +66,11 @@ pub async fn start_project(
         state.log_tx.clone(),
     );
 
-    let _ = state
-        .log_tx
-        .send(LogPayload::new(&runtime_id, "system", format!("Process started (pid {:?})", pid)));
+    let _ = state.log_tx.send(LogPayload::new(
+        &runtime_id,
+        "system",
+        format!("Process started (pid {:?})", pid),
+    ));
 
     Ok(RuntimeStatus {
         id: runtime_id,

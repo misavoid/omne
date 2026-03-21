@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import type { RuntimeInstance } from "../types/runtime";
 
-export type RuntimeTab = "logs" | "urls" | "processes" | "git";
+export type RuntimeTab = "logs" | "urls" | "processes" | "git" | "files";
 
 type RuntimeViewProps = {
   runtime: RuntimeInstance;
@@ -14,6 +14,7 @@ type RuntimeViewProps = {
   urlsSlot: ReactNode;
   processesSlot: ReactNode;
   gitSlot: ReactNode;
+  filesSlot: ReactNode;
 };
 
 const TABS: { id: RuntimeTab; label: string }[] = [
@@ -21,6 +22,7 @@ const TABS: { id: RuntimeTab; label: string }[] = [
   { id: "urls", label: "URLs" },
   { id: "processes", label: "Processes" },
   { id: "git", label: "Git" },
+  { id: "files", label: "Files" },
 ];
 
 function RuntimeView({
@@ -34,6 +36,7 @@ function RuntimeView({
   urlsSlot,
   processesSlot,
   gitSlot,
+  filesSlot,
 }: RuntimeViewProps) {
   return (
     <section className="runtime-view">
@@ -73,6 +76,7 @@ function RuntimeView({
         {activeTab === "urls" && urlsSlot}
         {activeTab === "processes" && processesSlot}
         {activeTab === "git" && gitSlot}
+        {activeTab === "files" && filesSlot}
       </div>
     </section>
   );

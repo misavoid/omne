@@ -1,4 +1,6 @@
-use super::{persistence, AppState, RuntimeHandle, RuntimeStatus, RuntimeStatusKind, StoredRuntime};
+use super::{
+    persistence, AppState, RuntimeHandle, RuntimeStatus, RuntimeStatusKind, StoredRuntime,
+};
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -84,9 +86,13 @@ pub async fn get_status(
     if !detected_handles.is_empty() {
         let mut processes = state.processes.lock().await;
         for handle in detected_handles {
-            let entry = processes
-                .entry(handle.id.clone())
-                .or_insert_with(|| RuntimeHandle::new(handle.id.clone(), PathBuf::from(&handle.path), handle.command.clone()));
+            let entry = processes.entry(handle.id.clone()).or_insert_with(|| {
+                RuntimeHandle::new(
+                    handle.id.clone(),
+                    PathBuf::from(&handle.path),
+                    handle.command.clone(),
+                )
+            });
             entry.path = PathBuf::from(&handle.path);
             entry.command = handle.command;
             entry.status = RuntimeStatusKind::Running;
@@ -97,7 +103,11 @@ pub async fn get_status(
 
     Ok(requested_ids
         .into_iter()
-        .map(|id| status_map.remove(&id).unwrap_or_else(|| RuntimeStatus::stopped(id)))
+        .map(|id| {
+            status_map
+                .remove(&id)
+                .unwrap_or_else(|| RuntimeStatus::stopped(id))
+        })
         .collect())
 }
 
