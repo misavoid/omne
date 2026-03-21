@@ -46,15 +46,14 @@ function App() {
     [runtimes, activeRuntimeId],
   );
 
-  const handleRefreshGit = useCallback(
-    (id: string) => refreshGitState(id),
-    [],
-  );
+  const handleRefreshGit = useCallback((id: string, options?: { immediate?: boolean }) => {
+    refreshGitState(id, options);
+  }, []);
 
   const handleTabChange = (tab: TabName) => {
     setActiveTab(tab);
     if (tab === "git" && activeRuntimeId) {
-      handleRefreshGit(activeRuntimeId);
+      handleRefreshGit(activeRuntimeId, { immediate: true });
     }
   };
 
@@ -102,7 +101,12 @@ function App() {
             onStart={startRuntime}
             onStop={stopRuntime}
             onRefreshStatus={() => refreshStatuses([activeRuntime.id])}
-            logsSlot={<LogsView logs={activeRuntime.logs} />}
+            logsSlot={
+              <LogsView
+                logs={activeRuntime.logs}
+                isRunning={activeRuntime.status === "running"}
+              />
+            }
             urlsSlot={
               <UrlsView
                 urls={activeRuntime.urls}
@@ -121,8 +125,7 @@ function App() {
             gitSlot={
               <GitView
                 git={activeRuntime.git}
-                onRefresh={() => handleRefreshGit(activeRuntime.id)}
-                repoPath={activeRuntime.path}
+                onRefresh={() => handleRefreshGit(activeRuntime.id, { immediate: true })}
               />
             }
             filesSlot={

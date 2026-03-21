@@ -9,6 +9,8 @@ import {
 import { openPath } from "@tauri-apps/plugin-opener";
 import { dirname, join } from "@tauri-apps/api/path";
 import type { FileNode, FilePreview } from "../types/files";
+import CodePreview from "./CodePreview";
+import { detectLanguage, describeLanguage } from "../lib/syntax";
 
 type FilesViewProps = {
   runtimeId: string;
@@ -176,6 +178,7 @@ function FilesView({
 
   const rootError = errors["."];
   const searchActive = Boolean(searchTerm.trim());
+  const previewLanguage = preview ? detectLanguage(preview.relativePath) : null;
 
   return (
     <div className={`files-view ${ideMode ? "ide-mode" : ""}`}>
@@ -270,6 +273,11 @@ function FilesView({
               <>
                 <div className="preview-meta">
                   <span>{preview.relativePath}</span>
+                  {previewLanguage && (
+                    <span className="preview-meta-badge preview-language-badge">
+                      {describeLanguage(previewLanguage)}
+                    </span>
+                  )}
                   {preview.truncated && <span className="preview-meta-badge">Truncated</span>}
                 </div>
                 {preview.truncated && (
@@ -277,7 +285,10 @@ function FilesView({
                     Showing first 64 KB. Open externally for the full file.
                   </p>
                 )}
-                <pre className="preview-content">{preview.content}</pre>
+                <CodePreview
+                  content={preview.content}
+                  language={previewLanguage ?? "plaintext"}
+                />
               </>
             )}
           </div>

@@ -1,4 +1,7 @@
-use super::{AppState, LogPayload, RuntimeHandle, RuntimeStatus, RuntimeStatusKind, SharedChild};
+use super::{
+    AppState, LogPayload, ProcessSummary, RuntimeHandle, RuntimeStatus, RuntimeStatusKind,
+    SharedChild,
+};
 use serde::Deserialize;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -72,11 +75,17 @@ pub async fn start_project(
         format!("Process started (pid {:?})", pid),
     ));
 
-    Ok(RuntimeStatus {
-        id: runtime_id,
-        status: RuntimeStatusKind::Running.as_str().to_string(),
+    Ok(RuntimeStatus::with_processes(
+        runtime_id,
+        RuntimeStatusKind::Running,
         pid,
-    })
+        vec![ProcessSummary::runtime_from_command(
+            &payload.command,
+            &payload.path,
+            RuntimeStatusKind::Running,
+            pid,
+        )],
+    ))
 }
 
 fn spawn_reader<R>(

@@ -1,4 +1,4 @@
-use super::{AppState, LogPayload, RuntimeStatus, RuntimeStatusKind};
+use super::{AppState, LogPayload, ProcessSummary, RuntimeStatus, RuntimeStatusKind};
 use serde::Deserialize;
 use sysinfo::{Pid, Signal, System};
 use tauri::State;
@@ -13,7 +13,7 @@ pub async fn stop_project(
     state: State<'_, AppState>,
     args: StopArgs,
 ) -> Result<RuntimeStatus, String> {
-    let (child, external_pid, log_tx) = {
+    let (child, external_pid, log_tx, primary_process) = {
         let mut processes = state.processes.lock().await;
         let handle = processes
             .get_mut(&args.id)
@@ -28,7 +28,9 @@ pub async fn stop_project(
         handle.status = RuntimeStatusKind::Stopped;
         handle.pid = None;
 
-        (child, pid, state.log_tx.clone())
+        let summary = ProcessSummary::runtime_from_handle(handle);
+
+        (child, pid, state.log_tx.clone(), summary)
     };
 
     if let Some(child) = child {
@@ -58,7 +60,12 @@ pub async fn stop_project(
         "Process stop requested by user",
     ));
 
-    Ok(RuntimeStatus::stopped(args.id))
+    Ok(RuntimeStatus::with_processes(
+        args.id,
+        RuntimeStatusKind::Stopped,
+        None,
+        vec![primary_process],
+    ))
 }
 
 fn kill_process_by_pid(pid: u32) -> Result<(), String> {

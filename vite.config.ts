@@ -1,6 +1,20 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 
+const HIGHLIGHT_LANGUAGES = [
+  "javascript",
+  "typescript",
+  "json",
+  "markdown",
+  "rust",
+  "python",
+  "bash",
+] as const;
+
+const highlightLanguageModules = HIGHLIGHT_LANGUAGES.map(
+  (language) => `highlight.js/lib/languages/${language}`,
+);
+
 // @ts-expect-error process is a nodejs global
 const host = process.env.TAURI_DEV_HOST;
 const serverPort =
@@ -17,6 +31,9 @@ const hmrPort =
 // https://vite.dev/config/
 export default defineConfig(async () => ({
   plugins: [react()],
+  optimizeDeps: {
+    include: ["highlight.js/lib/core", ...highlightLanguageModules],
+  },
 
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //

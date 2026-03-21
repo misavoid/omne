@@ -9,6 +9,7 @@ pub mod autodetect;
 pub mod files;
 pub mod git;
 pub mod logs;
+pub mod paths;
 pub mod persistence;
 pub mod start;
 pub mod status;
@@ -71,6 +72,69 @@ impl RuntimeStatusKind {
     }
 }
 
+#[derive(Clone, Copy, Serialize, PartialEq, Eq, Debug)]
+#[serde(rename_all = "lowercase")]
+pub enum ProcessSource {
+    Runtime,
+    Codex,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProcessSummary {
+    pub name: String,
+    pub pid: Option<u32>,
+    pub cwd: Option<String>,
+    pub command: Option<String>,
+    pub source: ProcessSource,
+    pub status: String,
+}
+
+impl ProcessSummary {
+    pub fn runtime_from_handle(handle: &RuntimeHandle) -> Self {
+        Self {
+            name: handle.command.clone(),
+            pid: handle.pid,
+            cwd: Some(handle.path.to_string_lossy().to_string()),
+            command: Some(handle.command.clone()),
+            source: ProcessSource::Runtime,
+            status: handle.status.as_str().to_string(),
+        }
+    }
+
+    pub fn runtime_from_command(
+        command: &str,
+        cwd: &str,
+        status: RuntimeStatusKind,
+        pid: Option<u32>,
+    ) -> Self {
+        Self {
+            name: command.to_string(),
+            pid,
+            cwd: Some(cwd.to_string()),
+            command: Some(command.to_string()),
+            source: ProcessSource::Runtime,
+            status: status.as_str().to_string(),
+        }
+    }
+
+    pub fn codex(
+        name: impl Into<String>,
+        pid: u32,
+        cwd: Option<String>,
+        command: Option<String>,
+    ) -> Self {
+        Self {
+            name: name.into(),
+            pid: Some(pid),
+            cwd,
+            command,
+            source: ProcessSource::Codex,
+            status: RuntimeStatusKind::Running.as_str().to_string(),
+        }
+    }
+}
+
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LogPayload {
@@ -95,23 +159,34 @@ pub struct RuntimeStatus {
     pub id: String,
     pub status: String,
     pub pid: Option<u32>,
+    pub processes: Vec<ProcessSummary>,
 }
 
 impl RuntimeStatus {
-    pub fn from_handle(handle: &RuntimeHandle) -> Self {
+    pub fn from_handle(handle: &RuntimeHandle, extras: Vec<ProcessSummary>) -> Self {
+        let mut processes = vec![ProcessSummary::runtime_from_handle(handle)];
+        if !extras.is_empty() {
+            processes.extend(extras);
+        }
+        Self::with_processes(handle.id.clone(), handle.status, handle.pid, processes)
+    }
+
+    pub fn with_processes(
+        id: String,
+        status: RuntimeStatusKind,
+        pid: Option<u32>,
+        processes: Vec<ProcessSummary>,
+    ) -> Self {
         Self {
-            id: handle.id.clone(),
-            status: handle.status.as_str().to_string(),
-            pid: handle.pid,
+            id,
+            status: status.as_str().to_string(),
+            pid,
+            processes,
         }
     }
 
     pub fn stopped(id: String) -> Self {
-        Self {
-            id,
-            status: RuntimeStatusKind::Stopped.as_str().to_string(),
-            pid: None,
-        }
+        Self::with_processes(id, RuntimeStatusKind::Stopped, None, Vec::new())
     }
 }
 
@@ -123,4 +198,15 @@ pub struct StoredRuntime {
     pub path: String,
     pub command: String,
     pub urls: Vec<String>,
+    pub git: Option<StoredGitState>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StoredGitState {
+    pub branch: Option<String>,
+    pub dirty: Option<bool>,
+    pub remote_url: Option<String>,
+    pub last_updated: Option<u64>,
+    pub error: Option<git::GitError>,
 }

@@ -242,6 +242,13 @@ button {
   white-space: pre-wrap;
 }
 
+.logs-notice {
+  margin: 0.4rem 0 0;
+  font-size: 0.85rem;
+  opacity: 0.8;
+  color: #f1c40f;
+}
+
 .urls-view,
 .processes-view,
 .git-view {
@@ -297,7 +304,52 @@ input {
   color: inherit;
 }
 
-.processes-view ul {
+.processes-section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.processes-section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.processes-section-header h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.process-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  background: rgba(255, 255, 255, 0.04);
+  padding: 0.75rem 0.9rem;
+  border-radius: 10px;
+  border: 1px solid transparent;
+}
+
+.process-card.readonly {
+  border-color: rgba(255, 255, 255, 0.05);
+}
+
+.process-header {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+
+.process-title {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+}
+
+.process-list {
   list-style: none;
   padding: 0;
   margin: 0;
@@ -306,18 +358,38 @@ input {
   gap: 0.75rem;
 }
 
-.process-item {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  background: rgba(255, 255, 255, 0.04);
-  padding: 0.6rem 0.75rem;
-  border-radius: 8px;
-}
-
 .process-actions {
   display: flex;
   gap: 0.5rem;
+}
+
+.process-meta {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 0.6rem;
+}
+
+.process-meta-item {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  font-size: 0.85rem;
+}
+
+.process-meta-item code {
+  background: rgba(255, 255, 255, 0.08);
+  padding: 0.2rem 0.4rem;
+  border-radius: 4px;
+  font-size: 0.8rem;
+}
+
+.source-pill {
+  padding: 0.15rem 0.6rem;
+  border-radius: 999px;
+  text-transform: uppercase;
+  font-size: 0.7rem;
+  letter-spacing: 0.05em;
+  background: rgba(255, 255, 255, 0.08);
 }
 
 .git-view dl {
@@ -600,6 +672,105 @@ input {
   flex-direction: column;
 }
 
+.code-preview {
+  flex: 1;
+  background: rgba(3, 6, 13, 0.95);
+  border: 1px solid rgba(255, 255, 255, 0.05);
+  border-radius: 8px;
+  font-family: "JetBrains Mono", "SFMono-Regular", Menlo, monospace;
+  font-size: 0.85rem;
+  overflow: auto;
+  min-height: 220px;
+  line-height: 1.5;
+  position: relative;
+}
+
+.preview-body .code-preview {
+  margin-top: 0.5rem;
+}
+
+.code-preview pre {
+  margin: 0;
+  padding: 0.75rem;
+  min-height: 100%;
+}
+
+.code-preview code {
+  display: block;
+}
+
+.code-preview.is-loading code {
+  opacity: 0.45;
+}
+
+.code-preview-status {
+  font-size: 0.8rem;
+  margin: 0 0 0.4rem;
+  color: rgba(255, 255, 255, 0.7);
+}
+
+.code-preview-status.error {
+  color: #ff4e50;
+}
+
+.code-preview::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+.code-preview::-webkit-scrollbar-thumb {
+  background: rgba(92, 201, 255, 0.35);
+  border-radius: 999px;
+}
+
+.code-preview::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.code-preview .hljs {
+  color: #e6edf3;
+  background: transparent;
+}
+
+.code-preview .hljs-keyword,
+.code-preview .hljs-selector-tag,
+.code-preview .hljs-section {
+  color: #c792ea;
+}
+
+.code-preview .hljs-variable,
+.code-preview .hljs-attr,
+.code-preview .hljs-attribute,
+.code-preview .hljs-bullet,
+.code-preview .hljs-symbol {
+  color: #ffcb6b;
+}
+
+.code-preview .hljs-title,
+.code-preview .hljs-name,
+.code-preview .hljs-type,
+.code-preview .hljs-selector-id {
+  color: #82aaff;
+}
+
+.code-preview .hljs-number,
+.code-preview .hljs-literal {
+  color: #f78c6c;
+}
+
+.code-preview .hljs-string,
+.code-preview .hljs-meta,
+.code-preview .hljs-built_in,
+.code-preview .hljs-builtin-name {
+  color: #c3e88d;
+}
+
+.code-preview .hljs-comment,
+.code-preview .hljs-quote {
+  color: #6b7687;
+  font-style: italic;
+}
+
 .preview-header {
   display: flex;
   justify-content: space-between;
@@ -623,15 +794,6 @@ input {
   color: rgba(255, 255, 255, 0.6);
 }
 
-.preview-content {
-  margin: 0;
-  white-space: pre-wrap;
-  font-family: "JetBrains Mono", "SFMono-Regular", Menlo, monospace;
-  font-size: 0.85rem;
-  overflow-y: auto;
-  flex: 1;
-}
-
 .preview-meta {
   display: flex;
   align-items: center;
@@ -647,4 +809,9 @@ input {
   padding: 0.1rem 0.4rem;
   border-radius: 999px;
   font-size: 0.75rem;
+}
+
+.preview-language-badge {
+  background: rgba(92, 201, 255, 0.15);
+  color: #5cc9ff;
 }

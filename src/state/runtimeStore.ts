@@ -3,7 +3,15 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { Event } from "@tauri-apps/api/event";
 import type { FileNode, FilePreview } from "../types/files";
-import type { RuntimeInstance, StoredRuntime } from "../types/runtime";
+import type {
+  GitError,
+  RuntimeGitState,
+  RuntimeInstance,
+  RuntimeProcess,
+  RuntimeProcessSource,
+  StoredGitState,
+  StoredRuntime,
+} from "../types/runtime";
 
 type RuntimeStoreState = {
   runtimes: RuntimeInstance[];
@@ -22,12 +30,18 @@ type BackendStatus = {
   id: string;
   status: "running" | "stopped" | "error";
   pid?: number;
+  processes?: RuntimeProcess[];
 };
 
-type GitState = {
+type GitSnapshot = {
   branch: string;
   dirty: boolean;
   remoteUrl?: string;
+};
+
+type GitStateResponse = {
+  state?: GitSnapshot;
+  error?: GitError;
 };
 
 type FilesState = {
@@ -44,6 +58,7 @@ type Listener = () => void;
 
 const MAX_LOG_LINES = 500;
 const FILE_TREE_REFRESH_THRESHOLD = 3_000;
+const GIT_REFRESH_DEBOUNCE_MS = 400;
 
 let state: RuntimeStoreState = {
   runtimes: [],
@@ -55,6 +70,7 @@ let state: RuntimeStoreState = {
 const listeners = new Set<Listener>();
 let logUnlisten: (() => void) | null = null;
 let initPromise: Promise<void> | null = null;
+const gitRefreshTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
 export function useRuntimeStore<T>(selector: (state: RuntimeStoreState) => T): T {
   return useSyncExternalStore(subscribe, () => selector(state), () => selector(state));
@@ -115,6 +131,14 @@ function updateFilesState(runtimeId: string, mutator: (prev: FilesState) => File
   });
 }
 
+function cancelPendingGitRefresh(runtimeId: string) {
+  const timer = gitRefreshTimers.get(runtimeId);
+  if (timer) {
+    clearTimeout(timer);
+    gitRefreshTimers.delete(runtimeId);
+  }
+}
+
 export async function initializeRuntimeStore() {
   if (initPromise) {
     return initPromise;
@@ -135,6 +159,9 @@ export async function initializeRuntimeStore() {
     if (ids.length) {
       await refreshStatuses(ids);
     }
+    runtimes.forEach((runtime) => {
+      refreshGitState(runtime.id, { immediate: true });
+    });
   })();
 
   return initPromise;
@@ -181,8 +208,16 @@ export async function addRuntime(payload: {
   command?: string;
   urls?: string[];
 }) {
+  const trimmedPath = payload.path.trim();
+  let resolvedPath: string;
+  try {
+    resolvedPath = await resolveRuntimePath(trimmedPath);
+  } catch (error) {
+    throw new Error(toErrorMessage(error, "Failed to resolve project path."));
+  }
+
   const command =
-    payload.command?.trim() || (await detectDefaultCommand(payload.path.trim()));
+    payload.command?.trim() || (await detectDefaultCommand(resolvedPath));
   if (!command) {
     throw new Error("Unable to detect a command for this project. Please enter one.");
   }
@@ -190,7 +225,7 @@ export async function addRuntime(payload: {
   const runtime: StoredRuntime = {
     id: crypto.randomUUID(),
     name: payload.name.trim() || "New Project",
-    path: payload.path.trim(),
+    path: resolvedPath,
     command,
     urls: payload.urls ?? [],
   };
@@ -202,10 +237,15 @@ export async function addRuntime(payload: {
   }));
 
   await persistRuntimes();
+  refreshGitState(runtime.id, { immediate: true });
 }
 
 export function setActiveRuntime(id: string) {
+  if (state.activeRuntimeId === id) {
+    return;
+  }
   updateState((prev) => ({ ...prev, activeRuntimeId: id }));
+  refreshGitState(id);
 }
 
 export async function startRuntime(id: string) {
@@ -221,9 +261,7 @@ export async function startRuntime(id: string) {
     updateRuntime(runtime.id, (rt) => ({
       ...rt,
       status: "running",
-      processes: rt.processes.map((process, index) =>
-        index === 0 ? { ...process, status: "running" } : process,
-      ),
+      processes: updatePrimaryProcessStatus(rt, "running"),
     }));
   } catch (error) {
     console.error("Failed to start runtime", error);
@@ -241,9 +279,7 @@ export async function stopRuntime(id: string) {
     updateRuntime(runtime.id, (rt) => ({
       ...rt,
       status: "stopped",
-      processes: rt.processes.map((process, index) =>
-        index === 0 ? { ...process, status: "stopped" } : process,
-      ),
+      processes: updatePrimaryProcessStatus(rt, "stopped"),
     }));
   } catch (error) {
     console.error("Failed to stop runtime", error);
@@ -265,14 +301,11 @@ export async function refreshStatuses(ids?: string[]) {
         if (!nextStatus) {
           return runtime;
         }
+        const appliedStatus = nextStatus.status;
         return {
           ...runtime,
-          status: nextStatus.status,
-          processes: runtime.processes.map((process, index) =>
-            index === 0
-              ? { ...process, status: nextStatus.status === "running" ? "running" : "stopped" }
-              : process,
-          ),
+          status: appliedStatus,
+          processes: mergeProcessesFromBackend(runtime, nextStatus.processes, appliedStatus),
         };
       }),
     }));
@@ -305,23 +338,73 @@ export async function removeUrl(runtimeId: string, url: string) {
   await persistRuntimes();
 }
 
-export async function refreshGitState(runtimeId: string) {
+export function refreshGitState(runtimeId: string, options?: { immediate?: boolean }) {
+  if (options?.immediate) {
+    cancelPendingGitRefresh(runtimeId);
+    return performGitRefresh(runtimeId);
+  }
+
+  cancelPendingGitRefresh(runtimeId);
+  const timer = setTimeout(() => {
+    gitRefreshTimers.delete(runtimeId);
+    void performGitRefresh(runtimeId);
+  }, GIT_REFRESH_DEBOUNCE_MS);
+  gitRefreshTimers.set(runtimeId, timer);
+}
+
+async function performGitRefresh(runtimeId: string) {
   const runtime = state.runtimes.find((entry) => entry.id === runtimeId);
   if (!runtime) return;
 
+  updateRuntime(runtimeId, (rt) => ({
+    ...rt,
+    git: {
+      ...rt.git,
+      loading: true,
+    },
+  }));
+
   try {
-    const info = await invoke<GitState>("git_state", { path: runtime.path });
+    const result = await invoke<GitStateResponse>("git_state", { path: runtime.path });
+    const completedAt = Date.now();
+    updateRuntime(runtimeId, (rt) => {
+      const snapshot = result.state
+        ? {
+            branch: result.state.branch,
+            dirty: result.state.dirty,
+            remoteUrl: result.state.remoteUrl,
+          }
+        : {};
+      return {
+        ...rt,
+        git: {
+          ...rt.git,
+          ...snapshot,
+          error: result.error,
+          lastUpdated: completedAt,
+          loading: false,
+        },
+      };
+    });
+  } catch (error) {
+    console.error("Failed to refresh git state", error);
+    const completedAt = Date.now();
+    const fallbackError: GitError = {
+      kind: "CommandFailed",
+      stderr: toErrorMessage(error, "Failed to refresh git state."),
+    };
     updateRuntime(runtimeId, (rt) => ({
       ...rt,
       git: {
-        branch: info.branch ?? rt.git.branch,
-        dirty: info.dirty ?? rt.git.dirty,
-        remoteUrl: info.remoteUrl ?? rt.git.remoteUrl,
+        ...rt.git,
+        error: fallbackError,
+        lastUpdated: completedAt,
+        loading: false,
       },
     }));
-  } catch (error) {
-    console.error("Failed to refresh git state", error);
   }
+
+  await persistRuntimes();
 }
 
 export async function fetchFileTree(
@@ -437,22 +520,134 @@ export const runtimeActions = {
   fetchFilePreview,
 };
 
+const PRIMARY_PROCESS_SOURCE: RuntimeProcessSource = "runtime";
+
+function buildPrimaryProcess(params: {
+  command: string;
+  path: string;
+  status: RuntimeInstance["status"];
+  pid?: number;
+  name?: string;
+}): RuntimeProcess {
+  const label = params.name ?? params.command;
+  return {
+    name: label,
+    command: params.command,
+    cwd: params.path,
+    pid: params.pid,
+    source: PRIMARY_PROCESS_SOURCE,
+    status: params.status,
+  };
+}
+
+function ensurePrimaryProcess(
+  runtime: RuntimeInstance,
+  status: RuntimeInstance["status"],
+): RuntimeProcess[] {
+  if (runtime.processes.some((process) => process.source === PRIMARY_PROCESS_SOURCE)) {
+    return runtime.processes;
+  }
+  const others = runtime.processes.filter((process) => process.source !== PRIMARY_PROCESS_SOURCE);
+  return [
+    buildPrimaryProcess({ command: runtime.command, path: runtime.path, status }),
+    ...others,
+  ];
+}
+
+function updatePrimaryProcessStatus(
+  runtime: RuntimeInstance,
+  status: RuntimeInstance["status"],
+): RuntimeProcess[] {
+  let updated = false;
+  const processes = runtime.processes.map((process) => {
+    if (!updated && process.source === PRIMARY_PROCESS_SOURCE) {
+      updated = true;
+      return { ...process, status };
+    }
+    return process;
+  });
+
+  if (!updated) {
+    processes.unshift(buildPrimaryProcess({ command: runtime.command, path: runtime.path, status }));
+  }
+
+  return processes;
+}
+
+function mergeProcessesFromBackend(
+  runtime: RuntimeInstance,
+  backendProcesses: RuntimeProcess[] | undefined,
+  status: RuntimeInstance["status"],
+): RuntimeProcess[] {
+  if (!backendProcesses || backendProcesses.length === 0) {
+    return ensurePrimaryProcess(runtime, status);
+  }
+
+  const normalized = backendProcesses.map((process) => {
+    if (process.source === PRIMARY_PROCESS_SOURCE) {
+      return buildPrimaryProcess({
+        command: process.command ?? runtime.command,
+        path: process.cwd ?? runtime.path,
+        status: process.status ?? status,
+        pid: process.pid,
+        name: process.name ?? runtime.command,
+      });
+    }
+    return {
+      ...process,
+      name: process.name ?? process.command ?? "Background process",
+      status: process.status ?? "running",
+    };
+  });
+
+  if (!normalized.some((process) => process.source === PRIMARY_PROCESS_SOURCE)) {
+    normalized.unshift(buildPrimaryProcess({ command: runtime.command, path: runtime.path, status }));
+  }
+
+  return normalized;
+}
+
 function toRuntimeInstance(runtime: StoredRuntime): RuntimeInstance {
   return {
-    ...runtime,
+    id: runtime.id,
+    name: runtime.name,
+    path: runtime.path,
+    command: runtime.command,
     status: "stopped",
     logs: [],
     urls: runtime.urls ?? [],
-    processes: [
-      {
-        name: runtime.command,
-        status: "stopped",
-      },
-    ],
-    git: {
-      branch: "unknown",
-      dirty: false,
-    },
+    processes: [buildPrimaryProcess({ command: runtime.command, path: runtime.path, status: "stopped" })],
+    git: hydrateGitState(runtime.git),
+  };
+}
+
+function hydrateGitState(stored?: StoredGitState): RuntimeGitState {
+  return {
+    branch: stored?.branch ?? "unknown",
+    dirty: stored?.dirty ?? false,
+    remoteUrl: stored?.remoteUrl,
+    lastUpdated: stored?.lastUpdated,
+    error: stored?.error,
+    loading: false,
+  };
+}
+
+function serializeGitState(git: RuntimeGitState): StoredGitState | undefined {
+  if (
+    git.branch === "unknown" &&
+    !git.dirty &&
+    !git.remoteUrl &&
+    !git.lastUpdated &&
+    !git.error
+  ) {
+    return undefined;
+  }
+  return {
+    branch: git.branch,
+    dirty: git.dirty,
+    remoteUrl: git.remoteUrl,
+    lastUpdated: git.lastUpdated,
+    error: git.error,
   };
 }
 
@@ -460,7 +655,15 @@ async function readPersistedRuntimes(): Promise<StoredRuntime[]> {
   try {
     const result = await invoke<StoredRuntime[]>("load_runtimes");
     if (Array.isArray(result)) {
-      return result;
+      const canonicalized = await canonicalizeStoredRuntimePaths(result);
+      if (canonicalized.changed) {
+        try {
+          await invoke("save_runtimes", { runtimes: canonicalized.runtimes });
+        } catch (error) {
+          console.error("Failed to persist canonicalized runtimes", error);
+        }
+      }
+      return canonicalized.runtimes;
     }
   } catch (error) {
     console.error("Failed to load runtimes", error);
@@ -470,13 +673,17 @@ async function readPersistedRuntimes(): Promise<StoredRuntime[]> {
 
 async function persistRuntimes() {
   try {
-    const payload = state.runtimes.map<StoredRuntime>((runtime) => ({
-      id: runtime.id,
-      name: runtime.name,
-      path: runtime.path,
-      command: runtime.command,
-      urls: runtime.urls,
-    }));
+    const payload = state.runtimes.map<StoredRuntime>((runtime) => {
+      const git = serializeGitState(runtime.git);
+      return {
+        id: runtime.id,
+        name: runtime.name,
+        path: runtime.path,
+        command: runtime.command,
+        urls: runtime.urls,
+        ...(git ? { git } : {}),
+      };
+    });
     await invoke("save_runtimes", { runtimes: payload });
   } catch (error) {
     console.error("Failed to persist runtimes", error);
@@ -549,4 +756,33 @@ function replaceNode(node: FileNode, target: string, incoming: FileNode): { node
     },
     changed: true,
   };
+}
+
+async function canonicalizeStoredRuntimePaths(
+  runtimes: StoredRuntime[],
+): Promise<{ runtimes: StoredRuntime[]; changed: boolean }> {
+  let changed = false;
+  const updated: StoredRuntime[] = [];
+  for (const runtime of runtimes) {
+    let nextRuntime = runtime;
+    try {
+      const resolved = await resolveRuntimePath(runtime.path);
+      if (resolved !== runtime.path) {
+        nextRuntime = { ...runtime, path: resolved };
+        changed = true;
+      }
+    } catch (error) {
+      console.warn("Failed to canonicalize runtime path", {
+        runtimeId: runtime.id,
+        path: runtime.path,
+        error,
+      });
+    }
+    updated.push(nextRuntime);
+  }
+  return { runtimes: updated, changed };
+}
+
+async function resolveRuntimePath(path: string): Promise<string> {
+  return invoke<string>("resolve_path", { path });
 }
