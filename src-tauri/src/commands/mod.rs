@@ -7,7 +7,6 @@ use tokio::sync::{broadcast, Mutex};
 
 pub mod git;
 pub mod autodetect;
-pub mod git;
 pub mod logs;
 pub mod persistence;
 pub mod start;

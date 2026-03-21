@@ -1,5 +1,5 @@
-use super::{AppState, LogPayload};
-use tauri::{State, Window};
+use super::AppState;
+use tauri::{Emitter, State, Window};
 
 #[tauri::command]
 pub async fn stream_logs(

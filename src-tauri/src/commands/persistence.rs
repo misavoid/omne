@@ -1,7 +1,7 @@
 use super::StoredRuntime;
 use std::fs;
 use std::path::PathBuf;
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 
 const RUNTIMES_FILE: &str = "runtimes.json";
 
