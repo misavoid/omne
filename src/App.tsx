@@ -19,6 +19,8 @@ import {
   useRuntimeStore,
   fetchFileTree,
   fetchFilePreview,
+  updateDetectionHints,
+  runDiagnostics,
 } from "./state/runtimeStore";
 import "./App.css";
 
@@ -31,6 +33,7 @@ function App() {
   const filesState = useRuntimeStore((s) =>
     s.activeRuntimeId ? s.files[s.activeRuntimeId] : undefined,
   );
+  const diagnosticsState = useRuntimeStore((s) => s.diagnostics);
   const [activeTab, setActiveTab] = useState<TabName>("logs");
 
   useEffect(() => {
@@ -120,6 +123,12 @@ function App() {
                 status={activeRuntime.status}
                 onStart={() => startRuntime(activeRuntime.id)}
                 onStop={() => stopRuntime(activeRuntime.id)}
+                detection={activeRuntime.detection}
+                detectionPatterns={activeRuntime.detectionPatterns}
+                devPort={activeRuntime.devPort}
+                diagnosticsState={diagnosticsState[activeRuntime.id]}
+                onDetectionUpdate={(payload) => updateDetectionHints(activeRuntime.id, payload)}
+                onRunDiagnostics={() => runDiagnostics(activeRuntime.id)}
               />
             }
             gitSlot={

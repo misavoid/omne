@@ -32,6 +32,12 @@ describe("ProcessesView", () => {
         status="running"
         onStart={onStart}
         onStop={onStop}
+        detection={{ method: "runtimeOwned" }}
+        detectionPatterns={[]}
+        devPort={undefined}
+        diagnosticsState={{ loading: false }}
+        onDetectionUpdate={vi.fn()}
+        onRunDiagnostics={vi.fn()}
       />,
     );
 
@@ -61,6 +67,12 @@ describe("ProcessesView", () => {
         status="stopped"
         onStart={vi.fn()}
         onStop={vi.fn()}
+        detection={undefined}
+        detectionPatterns={[]}
+        devPort={undefined}
+        diagnosticsState={{ loading: false }}
+        onDetectionUpdate={vi.fn()}
+        onRunDiagnostics={vi.fn()}
       />,
     );
 

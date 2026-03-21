@@ -11,6 +11,7 @@ pub mod git;
 pub mod logs;
 pub mod paths;
 pub mod persistence;
+pub mod process;
 pub mod start;
 pub mod status;
 pub mod stop;
@@ -21,14 +22,66 @@ pub type SharedChild = Arc<Mutex<Child>>;
 pub struct AppState {
     pub processes: Arc<Mutex<HashMap<String, RuntimeHandle>>>,
     pub log_tx: broadcast::Sender<LogPayload>,
+    pub process_cache: Arc<Mutex<ProcessCache>>,
 }
 
 impl Default for AppState {
     fn default() -> Self {
         let (log_tx, _) = broadcast::channel(500);
-        Self {
+        let state = Self {
             processes: Arc::new(Mutex::new(HashMap::new())),
             log_tx,
+            process_cache: Arc::new(Mutex::new(ProcessCache::new())),
+        };
+        state.spawn_process_watcher();
+        state
+    }
+}
+
+impl AppState {
+    fn spawn_process_watcher(&self) {
+        let cache = self.process_cache.clone();
+        tauri::async_runtime::spawn(async move {
+            loop {
+                {
+                    let snapshot = process::snapshot_processes();
+                    let mut guard = cache.lock().await;
+                    guard.entries = snapshot;
+                    guard.last_updated = std::time::Instant::now();
+                }
+                tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+            }
+        });
+    }
+
+    pub async fn process_entries(&self) -> Vec<process::ProcessEntry> {
+        use std::time::Duration;
+        let should_refresh = {
+            let guard = self.process_cache.lock().await;
+            guard.entries.is_empty() || guard.last_updated.elapsed() > Duration::from_secs(5)
+        };
+        if should_refresh {
+            let snapshot = process::snapshot_processes();
+            let mut guard = self.process_cache.lock().await;
+            guard.entries = snapshot.clone();
+            guard.last_updated = std::time::Instant::now();
+            return snapshot;
+        }
+        let guard = self.process_cache.lock().await;
+        guard.entries.clone()
+    }
+}
+
+pub struct ProcessCache {
+    pub entries: Vec<process::ProcessEntry>,
+    pub last_updated: std::time::Instant,
+}
+
+impl ProcessCache {
+    fn new() -> Self {
+        Self {
+            entries: Vec::new(),
+            last_updated: std::time::Instant::now(),
         }
     }
 }
@@ -160,6 +213,7 @@ pub struct RuntimeStatus {
     pub status: String,
     pub pid: Option<u32>,
     pub processes: Vec<ProcessSummary>,
+    pub detection: Option<DetectionInfoPayload>,
 }
 
 impl RuntimeStatus {
@@ -182,12 +236,27 @@ impl RuntimeStatus {
             status: status.as_str().to_string(),
             pid,
             processes,
+            detection: None,
         }
     }
 
     pub fn stopped(id: String) -> Self {
         Self::with_processes(id, RuntimeStatusKind::Stopped, None, Vec::new())
     }
+
+    pub fn with_detection(mut self, detection: Option<DetectionInfoPayload>) -> Self {
+        self.detection = detection;
+        self
+    }
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DetectionInfoPayload {
+    pub method: Option<String>,
+    pub reason: Option<String>,
+    pub matched_pid: Option<u32>,
+    pub updated_at: i64,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -197,8 +266,13 @@ pub struct StoredRuntime {
     pub name: String,
     pub path: String,
     pub command: String,
+    #[serde(default)]
     pub urls: Vec<String>,
     pub git: Option<StoredGitState>,
+    pub canonical_path: Option<String>,
+    #[serde(default)]
+    pub detection_patterns: Vec<String>,
+    pub dev_port: Option<u16>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]

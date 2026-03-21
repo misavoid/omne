@@ -5,10 +5,12 @@ import type { Event } from "@tauri-apps/api/event";
 import type { FileNode, FilePreview } from "../types/files";
 import type {
   GitError,
+  RuntimeDetectionState,
   RuntimeGitState,
   RuntimeInstance,
   RuntimeProcess,
   RuntimeProcessSource,
+  ProcessDiagnostic,
   StoredGitState,
   StoredRuntime,
 } from "../types/runtime";
@@ -18,6 +20,7 @@ type RuntimeStoreState = {
   activeRuntimeId?: string;
   isReady: boolean;
   files: Record<string, FilesState>;
+  diagnostics: Record<string, DiagnosticsState>;
 };
 
 type LogPayload = {
@@ -31,6 +34,13 @@ type BackendStatus = {
   status: "running" | "stopped" | "error";
   pid?: number;
   processes?: RuntimeProcess[];
+  detection?: RuntimeDetectionState;
+};
+
+type DiagnosticsResponse = {
+  id: string;
+  detection: RuntimeDetectionState;
+  candidates: ProcessDiagnostic[];
 };
 
 type GitSnapshot = {
@@ -54,6 +64,11 @@ type FilesState = {
   previewError?: string;
 };
 
+type DiagnosticsState = {
+  loading: boolean;
+  error?: string;
+};
+
 type Listener = () => void;
 
 const MAX_LOG_LINES = 500;
@@ -65,6 +80,7 @@ let state: RuntimeStoreState = {
   activeRuntimeId: undefined,
   isReady: false,
   files: {},
+  diagnostics: {},
 };
 
 const listeners = new Set<Listener>();
@@ -228,6 +244,8 @@ export async function addRuntime(payload: {
     path: resolvedPath,
     command,
     urls: payload.urls ?? [],
+    detectionPatterns: [],
+    canonicalPath: resolvedPath,
   };
 
   updateState((prev) => ({
@@ -306,11 +324,74 @@ export async function refreshStatuses(ids?: string[]) {
           ...runtime,
           status: appliedStatus,
           processes: mergeProcessesFromBackend(runtime, nextStatus.processes, appliedStatus),
+          detection: mergeDetectionState(runtime.detection, nextStatus.detection),
         };
       }),
     }));
   } catch (error) {
     console.error("Failed to refresh statuses", error);
+  }
+}
+
+export async function updateDetectionHints(runtimeId: string, payload: { patterns: string[]; devPort?: number }) {
+  const runtime = state.runtimes.find((entry) => entry.id === runtimeId);
+  if (!runtime) return;
+  const sanitized = payload.patterns
+    .map((pattern) => pattern.trim())
+    .filter((pattern, index, list) => pattern.length > 0 && list.indexOf(pattern) === index);
+  updateRuntime(runtimeId, (rt) => ({
+    ...rt,
+    detectionPatterns: sanitized,
+    devPort: payload.devPort,
+    detection: rt.detection && {
+      ...rt.detection,
+      candidates: undefined,
+    },
+  }));
+  await persistRuntimes();
+}
+
+export async function runDiagnostics(runtimeId: string) {
+  updateState((prev) => ({
+    ...prev,
+    diagnostics: {
+      ...prev.diagnostics,
+      [runtimeId]: { loading: true, error: undefined },
+    },
+  }));
+  try {
+    const result = await invoke<DiagnosticsResponse[]>("diagnose_processes", {
+      ids: [runtimeId],
+    });
+    const payload = result.find((entry) => entry.id === runtimeId);
+    if (payload) {
+      updateRuntime(runtimeId, (rt) => ({
+        ...rt,
+        detection: mergeDetectionState(rt.detection, {
+          ...payload.detection,
+          candidates: payload.candidates,
+        }),
+      }));
+    }
+    updateState((prev) => ({
+      ...prev,
+      diagnostics: {
+        ...prev.diagnostics,
+        [runtimeId]: { loading: false, error: undefined },
+      },
+    }));
+  } catch (error) {
+    console.error("Diagnostics command failed", error);
+    updateState((prev) => ({
+      ...prev,
+      diagnostics: {
+        ...prev.diagnostics,
+        [runtimeId]: {
+          loading: false,
+          error: toErrorMessage(error, "Failed to run diagnostics."),
+        },
+      },
+    }));
   }
 }
 
@@ -365,7 +446,9 @@ async function performGitRefresh(runtimeId: string) {
   }));
 
   try {
-    const result = await invoke<GitStateResponse>("git_state", { path: runtime.path });
+    const result = await invoke<GitStateResponse>("git_state", {
+      args: { path: runtime.path },
+    });
     const completedAt = Date.now();
     updateRuntime(runtimeId, (rt) => {
       const snapshot = result.state
@@ -518,6 +601,8 @@ export const runtimeActions = {
   refreshGitState,
   fetchFileTree,
   fetchFilePreview,
+  updateDetectionHints,
+  runDiagnostics,
 };
 
 const PRIMARY_PROCESS_SOURCE: RuntimeProcessSource = "runtime";
@@ -607,6 +692,19 @@ function mergeProcessesFromBackend(
   return normalized;
 }
 
+function mergeDetectionState(
+  current: RuntimeDetectionState | undefined,
+  incoming?: RuntimeDetectionState,
+): RuntimeDetectionState | undefined {
+  if (!incoming) {
+    return current;
+  }
+  return {
+    ...incoming,
+    candidates: incoming.candidates ?? current?.candidates,
+  };
+}
+
 function toRuntimeInstance(runtime: StoredRuntime): RuntimeInstance {
   return {
     id: runtime.id,
@@ -618,6 +716,9 @@ function toRuntimeInstance(runtime: StoredRuntime): RuntimeInstance {
     urls: runtime.urls ?? [],
     processes: [buildPrimaryProcess({ command: runtime.command, path: runtime.path, status: "stopped" })],
     git: hydrateGitState(runtime.git),
+    detection: undefined,
+    detectionPatterns: runtime.detectionPatterns ?? [],
+    devPort: runtime.devPort,
   };
 }
 
@@ -681,6 +782,9 @@ async function persistRuntimes() {
         path: runtime.path,
         command: runtime.command,
         urls: runtime.urls,
+        canonicalPath: runtime.path,
+        detectionPatterns: runtime.detectionPatterns,
+        ...(runtime.devPort !== undefined ? { devPort: runtime.devPort } : {}),
         ...(git ? { git } : {}),
       };
     });
@@ -767,8 +871,9 @@ async function canonicalizeStoredRuntimePaths(
     let nextRuntime = runtime;
     try {
       const resolved = await resolveRuntimePath(runtime.path);
-      if (resolved !== runtime.path) {
-        nextRuntime = { ...runtime, path: resolved };
+      const needsUpdate = resolved !== runtime.path || runtime.canonicalPath !== resolved;
+      if (needsUpdate) {
+        nextRuntime = { ...runtime, path: resolved, canonicalPath: resolved };
         changed = true;
       }
     } catch (error) {
@@ -777,6 +882,9 @@ async function canonicalizeStoredRuntimePaths(
         path: runtime.path,
         error,
       });
+    }
+    if (!nextRuntime.canonicalPath) {
+      nextRuntime = { ...nextRuntime, canonicalPath: nextRuntime.path };
     }
     updated.push(nextRuntime);
   }

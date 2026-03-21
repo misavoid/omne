@@ -1,10 +1,22 @@
-import type { RuntimeInstance, RuntimeProcess } from "../types/runtime";
+import { useEffect, useMemo, useState } from "react";
+import type {
+  ProcessDiagnostic,
+  RuntimeDetectionState,
+  RuntimeInstance,
+  RuntimeProcess,
+} from "../types/runtime";
 
 type ProcessesViewProps = {
   processes: RuntimeInstance["processes"];
   status: RuntimeInstance["status"];
   onStart: () => void | Promise<void>;
   onStop: () => void | Promise<void>;
+  detection?: RuntimeDetectionState;
+  detectionPatterns: string[];
+  devPort?: number;
+  diagnosticsState?: DiagnosticsMeta;
+  onDetectionUpdate: (payload: { patterns: string[]; devPort?: number }) => void | Promise<void>;
+  onRunDiagnostics: () => void | Promise<void>;
 };
 
 const SOURCE_LABEL: Record<RuntimeProcess["source"], string> = {
@@ -12,9 +24,58 @@ const SOURCE_LABEL: Record<RuntimeProcess["source"], string> = {
   codex: "Codex",
 };
 
-function ProcessesView({ processes, status, onStart, onStop }: ProcessesViewProps) {
+type DiagnosticsMeta = {
+  loading: boolean;
+  error?: string;
+};
+
+function ProcessesView({
+  processes,
+  status,
+  onStart,
+  onStop,
+  detection,
+  detectionPatterns,
+  devPort,
+  diagnosticsState,
+  onDetectionUpdate,
+  onRunDiagnostics,
+}: ProcessesViewProps) {
   const primaryProcess = processes.find((process) => process.source === "runtime");
   const backgroundProcesses = processes.filter((process) => process.source !== "runtime");
+  const [patternDraft, setPatternDraft] = useState("");
+  const [portDraft, setPortDraft] = useState(devPort ? String(devPort) : "");
+
+  const detectionMethodLabel = useMemo(() => describeDetectionMethod(detection?.method), [detection]);
+
+  useEffect(() => {
+    setPortDraft(devPort ? String(devPort) : "");
+  }, [devPort]);
+
+  const handleAddPattern = () => {
+    const trimmed = patternDraft.trim();
+    if (!trimmed) return;
+    const nextPatterns = [...detectionPatterns, trimmed];
+    onDetectionUpdate({ patterns: nextPatterns, devPort });
+    setPatternDraft("");
+  };
+
+  const handleRemovePattern = (index: number) => {
+    const next = detectionPatterns.filter((_, idx) => idx !== index);
+    onDetectionUpdate({ patterns: next, devPort });
+  };
+
+  const handlePortSave = () => {
+    const value = portDraft.trim();
+    if (!value) {
+      onDetectionUpdate({ patterns: detectionPatterns, devPort: undefined });
+      return;
+    }
+    const parsed = Number(value);
+    if (!Number.isNaN(parsed) && parsed > 0) {
+      onDetectionUpdate({ patterns: detectionPatterns, devPort: parsed });
+    }
+  };
 
   return (
     <div className="processes-view">
@@ -76,8 +137,147 @@ function ProcessesView({ processes, status, onStart, onStop }: ProcessesViewProp
           </p>
         )}
       </section>
+
+      <section className="processes-section detection-panel">
+        <header className="processes-section-header">
+          <h3>Detection</h3>
+        </header>
+        <div className="detection-summary">
+          <p>
+            <strong>Method:</strong> {detectionMethodLabel}
+          </p>
+          <p>
+            <strong>Details:</strong> {detection?.reason ?? "No detection info yet."}
+          </p>
+          {detection?.matchedPid && (
+            <p>
+              <strong>PID:</strong> {detection.matchedPid}
+            </p>
+          )}
+          {detection?.updatedAt && (
+            <p>
+              <strong>Updated:</strong> {new Date(detection.updatedAt).toLocaleTimeString()}
+            </p>
+          )}
+          <div className="detection-actions">
+            <button onClick={onRunDiagnostics} disabled={diagnosticsState?.loading}>
+              {diagnosticsState?.loading ? "Running diagnostics..." : "Run diagnostics"}
+            </button>
+            {detection?.candidates && detection.candidates.length > 0 && (
+              <button className="ghost-button" onClick={() => copyDiagnostics(detection.candidates)}>
+                Copy report
+              </button>
+            )}
+          </div>
+          {diagnosticsState?.error && <p className="form-error">{diagnosticsState.error}</p>}
+        </div>
+
+        <div className="detection-config">
+          <div>
+            <h4>Regex hints</h4>
+            {detectionPatterns.length === 0 && <p className="empty-list">No patterns configured.</p>}
+            {detectionPatterns.length > 0 && (
+              <ul className="pattern-list">
+                {detectionPatterns.map((pattern, index) => (
+                  <li key={`${pattern}-${index}`}>
+                    <code>{pattern}</code>
+                    <button className="ghost-button" onClick={() => handleRemovePattern(index)}>
+                      Remove
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <div className="pattern-input">
+              <input
+                value={patternDraft}
+                onChange={(event) => setPatternDraft(event.target.value)}
+                placeholder="e.g. npm.*tauri dev"
+              />
+              <button onClick={handleAddPattern} disabled={!patternDraft.trim()}>
+                Add
+              </button>
+            </div>
+          </div>
+          <div>
+            <h4>Dev port</h4>
+            <div className="pattern-input">
+              <input
+                value={portDraft}
+                onChange={(event) => setPortDraft(event.target.value)}
+                placeholder="1430"
+              />
+              <button onClick={handlePortSave}>Save port</button>
+            </div>
+          </div>
+        </div>
+
+        {detection?.candidates && detection.candidates.length > 0 && (
+          <DiagnosticsTable rows={detection.candidates} />
+        )}
+      </section>
     </div>
   );
+}
+
+function DiagnosticsTable({ rows }: { rows: ProcessDiagnostic[] }) {
+  return (
+    <div className="detection-table">
+      <h4>Diagnostics candidates</h4>
+      <div className="detection-table-scroll">
+        <table>
+          <thead>
+            <tr>
+              <th>PID</th>
+              <th>Strategy</th>
+              <th>Score</th>
+              <th>Command</th>
+              <th>Directory</th>
+              <th>Reason</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row, index) => (
+              <tr key={`${row.pid ?? index}-${row.strategy}`}>
+                <td>{row.pid ?? "—"}</td>
+                <td>{row.strategy}</td>
+                <td>{row.score?.toFixed(2) ?? "—"}</td>
+                <td>{row.command ?? "—"}</td>
+                <td>{row.cwd ?? row.canonicalCwd ?? row.pwdEnv ?? "—"}</td>
+                <td>{row.reason ?? (row.matched ? "Matched" : "Skipped")}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+function copyDiagnostics(rows: ProcessDiagnostic[]) {
+  const payload = JSON.stringify(rows, null, 2);
+  if (typeof navigator === "undefined") {
+    return;
+  }
+  navigator.clipboard?.writeText(payload).catch((error) => console.warn("Failed to copy diagnostics", error));
+}
+
+function describeDetectionMethod(method?: RuntimeDetectionState["method"]) {
+  switch (method) {
+    case "runtimeOwned":
+      return "Managed by Omne";
+    case "canonicalPath":
+      return "Canonical path match";
+    case "commandTokens":
+      return "Command tokens match";
+    case "regexHint":
+      return "Regex hint match";
+    case "portProbe":
+      return "Port probe match";
+    case "unknown":
+    default:
+      return "Unknown";
+  }
 }
 
 function ProcessMeta({ process }: { process: RuntimeProcess }) {
@@ -90,13 +290,13 @@ function ProcessMeta({ process }: { process: RuntimeProcess }) {
       {process.command && (
         <div className="process-meta-item">
           <span>Command</span>
-          <code>{process.command}</code>
+          <code title={process.command}>{process.command}</code>
         </div>
       )}
       {process.cwd && (
         <div className="process-meta-item">
           <span>Directory</span>
-          <code>{process.cwd}</code>
+          <code title={process.cwd}>{process.cwd}</code>
         </div>
       )}
     </div>

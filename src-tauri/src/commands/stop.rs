@@ -1,22 +1,13 @@
 use super::{AppState, LogPayload, ProcessSummary, RuntimeStatus, RuntimeStatusKind};
-use serde::Deserialize;
 use sysinfo::{Pid, Signal, System};
 use tauri::State;
 
-#[derive(Deserialize)]
-pub struct StopArgs {
-    pub id: String,
-}
-
 #[tauri::command]
-pub async fn stop_project(
-    state: State<'_, AppState>,
-    args: StopArgs,
-) -> Result<RuntimeStatus, String> {
+pub async fn stop_project(state: State<'_, AppState>, id: String) -> Result<RuntimeStatus, String> {
     let (child, external_pid, log_tx, primary_process) = {
         let mut processes = state.processes.lock().await;
         let handle = processes
-            .get_mut(&args.id)
+            .get_mut(&id)
             .ok_or_else(|| "Runtime not found".to_string())?;
 
         if handle.status != RuntimeStatusKind::Running {
@@ -37,7 +28,7 @@ pub async fn stop_project(
         let mut child = child.lock().await;
         if let Err(err) = child.kill().await {
             let _ = log_tx.send(LogPayload::new(
-                &args.id,
+                &id,
                 "system",
                 format!("Failed to stop process: {err}"),
             ));
@@ -46,7 +37,7 @@ pub async fn stop_project(
     } else if let Some(pid) = external_pid {
         if let Err(err) = kill_process_by_pid(pid) {
             let _ = log_tx.send(LogPayload::new(
-                &args.id,
+                &id,
                 "system",
                 format!("Failed to stop external process {pid}: {err}"),
             ));
@@ -55,13 +46,13 @@ pub async fn stop_project(
     }
 
     let _ = log_tx.send(LogPayload::new(
-        &args.id,
+        &id,
         "system",
         "Process stop requested by user",
     ));
 
     Ok(RuntimeStatus::with_processes(
-        args.id,
+        id,
         RuntimeStatusKind::Stopped,
         None,
         vec![primary_process],

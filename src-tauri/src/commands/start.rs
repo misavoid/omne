@@ -2,28 +2,34 @@ use super::{
     AppState, LogPayload, ProcessSummary, RuntimeHandle, RuntimeStatus, RuntimeStatusKind,
     SharedChild,
 };
-use serde::Deserialize;
 use std::path::PathBuf;
 use std::sync::Arc;
 use tauri::State;
 use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
 use tokio::process::Command;
 
-#[derive(Deserialize)]
-pub struct StartArgs {
-    pub id: String,
-    pub path: String,
-    pub command: String,
+struct StartArgs {
+    id: String,
+    path: String,
+    command: String,
 }
 
 #[tauri::command]
 pub async fn start_project(
     state: State<'_, AppState>,
-    payload: StartArgs,
+    id: String,
+    path: String,
+    command_text: String,
 ) -> Result<RuntimeStatus, String> {
-    if payload.command.trim().is_empty() {
+    if command_text.trim().is_empty() {
         return Err("Command is required to start a runtime".into());
     }
+
+    let payload = StartArgs {
+        id,
+        path,
+        command: command_text,
+    };
 
     let mut processes = state.processes.lock().await;
     if let Some(existing) = processes.get(&payload.id) {

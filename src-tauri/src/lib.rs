@@ -10,6 +10,7 @@ pub fn run() {
             commands::stop::stop_project,
             commands::logs::stream_logs,
             commands::status::get_status,
+            commands::status::diagnose_processes,
             commands::git::git_state,
             commands::persistence::load_runtimes,
             commands::persistence::save_runtimes,

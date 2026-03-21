@@ -31,6 +31,35 @@ export type RuntimeProcess = {
   status: "running" | "stopped" | "error";
 };
 
+export type DetectionMethod =
+  | "runtimeOwned"
+  | "canonicalPath"
+  | "commandTokens"
+  | "regexHint"
+  | "portProbe"
+  | "unknown";
+
+export type ProcessDiagnostic = {
+  pid?: number;
+  cwd?: string;
+  canonicalCwd?: string;
+  pwdEnv?: string;
+  exe?: string;
+  command?: string;
+  score?: number;
+  strategy: string;
+  matched: boolean;
+  reason?: string;
+};
+
+export type RuntimeDetectionState = {
+  method?: DetectionMethod;
+  reason?: string;
+  matchedPid?: number;
+  updatedAt?: number;
+  candidates?: ProcessDiagnostic[];
+};
+
 export type RuntimeInstance = {
   id: string;
   name: string;
@@ -41,6 +70,9 @@ export type RuntimeInstance = {
   urls: string[];
   processes: RuntimeProcess[];
   git: RuntimeGitState;
+  detection?: RuntimeDetectionState;
+  detectionPatterns: string[];
+  devPort?: number;
 };
 
 export type StoredRuntime = {
@@ -50,4 +82,7 @@ export type StoredRuntime = {
   command: string;
   urls: string[];
   git?: StoredGitState;
+  detectionPatterns?: string[];
+  devPort?: number;
+  canonicalPath?: string;
 };
