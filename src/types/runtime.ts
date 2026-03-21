@@ -50,6 +50,7 @@ export type ProcessDiagnostic = {
   strategy: string;
   matched: boolean;
   reason?: string;
+  variant?: string;
 };
 
 export type RuntimeDetectionState = {
@@ -58,6 +59,10 @@ export type RuntimeDetectionState = {
   matchedPid?: number;
   updatedAt?: number;
   candidates?: ProcessDiagnostic[];
+  variantLabel?: string;
+  variantPath?: string;
+  hostMode?: "dev" | "packaged";
+  hostBinaryPath?: string;
 };
 
 export type RuntimeInstance = {

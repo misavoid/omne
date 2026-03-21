@@ -149,6 +149,23 @@ function ProcessesView({
           <p>
             <strong>Details:</strong> {detection?.reason ?? "No detection info yet."}
           </p>
+          {detection?.variantLabel && (
+            <p>
+              <strong>Match context:</strong> {detection.variantLabel}
+              {detection.variantPath && (
+                <>
+                  {" "}
+                  <span className="muted-text">({detection.variantPath})</span>
+                </>
+              )}
+            </p>
+          )}
+          {detection?.hostMode && detection?.hostBinaryPath && (
+            <p>
+              <strong>Host:</strong>{" "}
+              {formatHostContext(detection.hostMode, detection.hostBinaryPath)}
+            </p>
+          )}
           {detection?.matchedPid && (
             <p>
               <strong>PID:</strong> {detection.matchedPid}
@@ -229,24 +246,26 @@ function DiagnosticsTable({ rows }: { rows: ProcessDiagnostic[] }) {
           <thead>
             <tr>
               <th>PID</th>
-              <th>Strategy</th>
-              <th>Score</th>
-              <th>Command</th>
-              <th>Directory</th>
-              <th>Reason</th>
-            </tr>
-          </thead>
+          <th>Strategy</th>
+          <th>Variant</th>
+          <th>Score</th>
+          <th>Command</th>
+          <th>Directory</th>
+          <th>Reason</th>
+        </tr>
+      </thead>
           <tbody>
-            {rows.map((row, index) => (
-              <tr key={`${row.pid ?? index}-${row.strategy}`}>
-                <td>{row.pid ?? "—"}</td>
-                <td>{row.strategy}</td>
-                <td>{row.score?.toFixed(2) ?? "—"}</td>
-                <td>{row.command ?? "—"}</td>
-                <td>{row.cwd ?? row.canonicalCwd ?? row.pwdEnv ?? "—"}</td>
-                <td>{row.reason ?? (row.matched ? "Matched" : "Skipped")}</td>
-              </tr>
-            ))}
+        {rows.map((row, index) => (
+          <tr key={`${row.pid ?? index}-${row.strategy}`}>
+            <td>{row.pid ?? "—"}</td>
+            <td>{row.strategy}</td>
+            <td>{row.variant ?? "—"}</td>
+            <td>{row.score?.toFixed(2) ?? "—"}</td>
+            <td>{row.command ?? "—"}</td>
+            <td>{row.cwd ?? row.canonicalCwd ?? row.pwdEnv ?? "—"}</td>
+            <td>{row.reason ?? (row.matched ? "Matched" : "Skipped")}</td>
+          </tr>
+        ))}
           </tbody>
         </table>
       </div>
@@ -278,6 +297,11 @@ function describeDetectionMethod(method?: RuntimeDetectionState["method"]) {
     default:
       return "Unknown";
   }
+}
+
+function formatHostContext(mode: "dev" | "packaged", path: string) {
+  const label = mode === "dev" ? "Dev build" : "Installed build";
+  return `${label}: ${path}`;
 }
 
 function ProcessMeta({ process }: { process: RuntimeProcess }) {

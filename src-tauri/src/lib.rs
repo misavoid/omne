@@ -2,9 +2,13 @@ mod commands;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let context = tauri::generate_context!();
+    let host_context = commands::HostContext::detect(context.config());
+    let app_state = commands::AppState::new(host_context);
+
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
-        .manage(commands::AppState::default())
+        .manage(app_state)
         .invoke_handler(tauri::generate_handler![
             commands::start::start_project,
             commands::stop::stop_project,
@@ -19,6 +23,6 @@ pub fn run() {
             commands::files::read_file,
             commands::paths::resolve_path,
         ])
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("error while running tauri application");
 }

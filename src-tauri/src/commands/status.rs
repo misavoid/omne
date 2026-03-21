@@ -1,6 +1,6 @@
 use super::{
-    persistence, process::ProcessEntry, AppState, DetectionInfoPayload, LogPayload, ProcessSummary,
-    RuntimeHandle, RuntimeStatus, RuntimeStatusKind, StoredRuntime,
+    persistence, process::ProcessEntry, AppState, DetectionInfoPayload, HostContext, HostMode,
+    LogPayload, ProcessSummary, RuntimeHandle, RuntimeStatus, RuntimeStatusKind, StoredRuntime,
 };
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -39,6 +39,7 @@ pub struct DiagnosticsCandidate {
     pub exe: Option<String>,
     pub matched: bool,
     pub reason: Option<String>,
+    pub variant: Option<String>,
 }
 
 #[tauri::command]
@@ -47,8 +48,9 @@ pub async fn get_status(
     app: AppHandle,
     args: StatusArgs,
 ) -> Result<Vec<RuntimeStatus>, String> {
+    let host_context = state.host_context();
     let stored = persistence::load_runtimes(app)?;
-    let stored_by_id = build_runtime_descriptors(stored);
+    let stored_by_id = build_runtime_descriptors(stored, &host_context);
 
     let mut requested_ids = args
         .ids
@@ -73,7 +75,7 @@ pub async fn get_status(
         for id in &requested_ids {
             if let Some(handle) = processes.get(id) {
                 let mut status = RuntimeStatus::from_handle(handle, Vec::new());
-                status.detection = Some(detection_payload_runtime_owned(handle.pid));
+                status.detection = Some(detection_payload_runtime_owned(handle.pid, &host_context));
                 status_map.insert(id.clone(), status);
             } else {
                 missing_ids.push(id.clone());
@@ -81,11 +83,11 @@ pub async fn get_status(
         }
     }
 
-    let mut detected_handles: Vec<(ExternalHandle, String)> = Vec::new();
+    let mut detected_handles: Vec<(ExternalHandle, String, Option<String>)> = Vec::new();
 
     for id in missing_ids {
         if let Some(descriptor) = stored_by_id.get(&id) {
-            let evaluation = evaluate_runtime(descriptor, &process_snapshot);
+            let evaluation = evaluate_runtime(descriptor, &process_snapshot, &host_context);
             if let Some(handle) = evaluation.handle.clone() {
                 let extras = filter_codex_processes(
                     &descriptor.canonical_path,
@@ -100,7 +102,7 @@ pub async fn get_status(
                     Some(handle.pid),
                 )];
                 processes.extend(extras);
-                let detection_payload = evaluation.detection_payload();
+                let detection_payload = evaluation.detection_payload(&host_context);
                 let status = RuntimeStatus::with_processes(
                     id.clone(),
                     RuntimeStatusKind::Running,
@@ -110,9 +112,17 @@ pub async fn get_status(
                 .with_detection(Some(detection_payload.clone()));
                 status_map.insert(id.clone(), status);
                 if let Some(method) = evaluation.method.clone() {
-                    detected_handles.push((handle, method.label().to_string()));
+                    detected_handles.push((
+                        handle,
+                        method.label().to_string(),
+                        evaluation.variant_label.clone(),
+                    ));
                 } else {
-                    detected_handles.push((handle, "unknown".into()));
+                    detected_handles.push((
+                        handle,
+                        "unknown".into(),
+                        evaluation.variant_label.clone(),
+                    ));
                 }
             } else {
                 let extras =
@@ -124,7 +134,7 @@ pub async fn get_status(
                     None,
                 )];
                 processes.extend(extras);
-                let detection_payload = evaluation.detection_payload();
+                let detection_payload = evaluation.detection_payload(&host_context);
                 let status = RuntimeStatus::with_processes(
                     id.clone(),
                     RuntimeStatusKind::Stopped,
@@ -141,7 +151,7 @@ pub async fn get_status(
 
     if !detected_handles.is_empty() {
         let mut processes = state.processes.lock().await;
-        for (handle, _) in &detected_handles {
+        for (handle, _, _) in &detected_handles {
             let entry = processes.entry(handle.id.clone()).or_insert_with(|| {
                 RuntimeHandle::new(
                     handle.id.clone(),
@@ -157,14 +167,20 @@ pub async fn get_status(
         }
     }
 
-    for (handle, method) in &detected_handles {
+    for (handle, method, variant) in &detected_handles {
         let _ = state.log_tx.send(LogPayload::new(
             &handle.id,
             "system",
-            format!(
-                "Detected running process via {} (pid {})",
-                method, handle.pid
-            ),
+            match variant {
+                Some(label) => format!(
+                    "Detected running process via {} (pid {}) [{}]",
+                    method, handle.pid, label
+                ),
+                None => format!(
+                    "Detected running process via {} (pid {})",
+                    method, handle.pid
+                ),
+            },
         ));
     }
 
@@ -190,8 +206,9 @@ pub async fn diagnose_processes(
         );
     }
 
+    let host_context = state.host_context();
     let stored = persistence::load_runtimes(app)?;
-    let stored_by_id = build_runtime_descriptors(stored);
+    let stored_by_id = build_runtime_descriptors(stored, &host_context);
     let target_ids = args
         .ids
         .unwrap_or_else(|| stored_by_id.keys().cloned().collect::<Vec<_>>());
@@ -205,10 +222,10 @@ pub async fn diagnose_processes(
 
     for id in target_ids {
         if let Some(descriptor) = stored_by_id.get(&id) {
-            let evaluation = evaluate_runtime(descriptor, &process_snapshot);
+            let evaluation = evaluate_runtime(descriptor, &process_snapshot, &host_context);
             output.push(RuntimeDiagnostics {
                 id: descriptor.runtime.id.clone(),
-                detection: evaluation.detection_payload(),
+                detection: evaluation.detection_payload(&host_context),
                 candidates: evaluation.candidates.clone(),
             });
         }
@@ -223,6 +240,7 @@ struct RuntimeDescriptor {
     regex_patterns: Vec<Regex>,
     dev_port: Option<u16>,
     matcher: CommandMatcher,
+    path_variants: Vec<PathVariant>,
 }
 
 struct CommandMatcher {
@@ -242,6 +260,8 @@ struct DetectionEvaluation {
     handle: Option<ExternalHandle>,
     method: Option<DetectionMethod>,
     reason: Option<String>,
+    variant_label: Option<String>,
+    variant_path: Option<String>,
     candidates: Vec<DiagnosticsCandidate>,
 }
 
@@ -251,11 +271,13 @@ impl DetectionEvaluation {
             handle: None,
             method: None,
             reason: None,
+            variant_label: None,
+            variant_path: None,
             candidates: Vec::new(),
         }
     }
 
-    fn detection_payload(&self) -> DetectionInfoPayload {
+    fn detection_payload(&self, host: &HostContext) -> DetectionInfoPayload {
         DetectionInfoPayload {
             method: self
                 .method
@@ -264,6 +286,10 @@ impl DetectionEvaluation {
             reason: self.reason.clone(),
             matched_pid: self.handle.as_ref().map(|handle| handle.pid),
             updated_at: now_ms(),
+            variant_label: self.variant_label.clone(),
+            variant_path: self.variant_path.clone(),
+            host_mode: Some(host.mode_key().to_string()),
+            host_binary_path: Some(host.binary_path.to_string_lossy().to_string()),
         }
     }
 }
@@ -311,7 +337,25 @@ struct ExternalHandle {
     pid: u32,
 }
 
-fn build_runtime_descriptors(stored: Vec<StoredRuntime>) -> HashMap<String, RuntimeDescriptor> {
+#[derive(Clone)]
+struct PathVariant {
+    path: PathBuf,
+    label: String,
+}
+
+impl PathVariant {
+    fn new(path: PathBuf, label: impl Into<String>) -> Self {
+        Self {
+            path,
+            label: label.into(),
+        }
+    }
+}
+
+fn build_runtime_descriptors(
+    stored: Vec<StoredRuntime>,
+    host: &HostContext,
+) -> HashMap<String, RuntimeDescriptor> {
     stored
         .into_iter()
         .map(|runtime| {
@@ -326,11 +370,13 @@ fn build_runtime_descriptors(stored: Vec<StoredRuntime>) -> HashMap<String, Runt
                 .iter()
                 .filter_map(|pattern| Regex::new(pattern).ok())
                 .collect::<Vec<_>>();
+            let path_variants = build_path_variants(&canonical_path, host);
             let descriptor = RuntimeDescriptor {
                 canonical_path,
                 regex_patterns,
                 dev_port: runtime.dev_port,
                 matcher: CommandMatcher::new(&runtime.command),
+                path_variants,
                 runtime,
             };
             (descriptor.runtime.id.clone(), descriptor)
@@ -338,17 +384,65 @@ fn build_runtime_descriptors(stored: Vec<StoredRuntime>) -> HashMap<String, Runt
         .collect()
 }
 
+fn build_path_variants(root: &PathBuf, host: &HostContext) -> Vec<PathVariant> {
+    let mut variants = Vec::new();
+    variants.push(PathVariant::new(root.clone(), "Project root"));
+
+    let target_base = root.join("src-tauri").join("target");
+    for (profile, label) in [("debug", "Dev target"), ("release", "Release target")] {
+        let profile_path = target_base.join(profile);
+        variants.push(PathVariant::new(profile_path.clone(), label));
+        let bundle = profile_path
+            .join(host.bundle_name())
+            .join("Contents")
+            .join("MacOS");
+        variants.push(PathVariant::new(
+            bundle,
+            format!("{} app bundle", capitalize(profile)),
+        ));
+    }
+
+    if host.mode == HostMode::Packaged {
+        if let Some(bundle_root) = host.bundle_root() {
+            variants.push(PathVariant::new(bundle_root, "Installed app bundle"));
+        }
+        if let Some(resources) = host.resources_dir() {
+            variants.push(PathVariant::new(
+                resources.join("app"),
+                "Installed resources/app",
+            ));
+        }
+        if let Some(binary_dir) = host.binary_dir() {
+            variants.push(PathVariant::new(binary_dir, "Installed binary dir"));
+        }
+    }
+
+    variants
+}
+
+fn capitalize(input: &str) -> String {
+    let mut chars = input.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+        None => String::new(),
+    }
+}
+
 fn evaluate_runtime(
     descriptor: &RuntimeDescriptor,
     processes: &[ProcessEntry],
+    host: &HostContext,
 ) -> DetectionEvaluation {
     let mut evaluation = DetectionEvaluation::new();
 
-    if let Some((handle, candidate)) = match_by_path(descriptor, processes) {
+    let path_result = match_by_path(descriptor, processes);
+    evaluation.candidates.extend(path_result.diagnostics);
+    if let Some((handle, _candidate, variant)) = path_result.hit {
         evaluation.method = Some(DetectionMethod::CanonicalPath);
         evaluation.handle = Some(handle);
-        evaluation.reason = Some("Matched canonical path".into());
-        evaluation.candidates.push(candidate);
+        evaluation.reason = Some(format!("Matched {}", variant.label));
+        evaluation.variant_label = Some(variant.label.clone());
+        evaluation.variant_path = Some(variant.path.to_string_lossy().to_string());
         return evaluation;
     }
 
@@ -381,17 +475,25 @@ fn evaluate_runtime(
     }
 
     evaluation.method = Some(DetectionMethod::Unknown);
-    evaluation.reason = Some("No matching process detected.".into());
+    evaluation.reason = Some(format!(
+        "No matching process detected (host mode: {})",
+        host.mode_key()
+    ));
     evaluation
 }
 
-fn match_by_path(
-    descriptor: &RuntimeDescriptor,
-    processes: &[ProcessEntry],
-) -> Option<(ExternalHandle, DiagnosticsCandidate)> {
-    for entry in processes {
-        if let Some(canonical) = entry.canonical_or_cwd() {
-            if canonical.starts_with(&descriptor.canonical_path) {
+struct PathMatchResult {
+    hit: Option<(ExternalHandle, DiagnosticsCandidate, PathVariant)>,
+    diagnostics: Vec<DiagnosticsCandidate>,
+}
+
+fn match_by_path(descriptor: &RuntimeDescriptor, processes: &[ProcessEntry]) -> PathMatchResult {
+    let mut diagnostics = Vec::new();
+    for variant in &descriptor.path_variants {
+        let target_path = normalize_path(&variant.path);
+        let mut matched: Option<(ExternalHandle, DiagnosticsCandidate, PathVariant)> = None;
+        for entry in processes {
+            if entry_matches_variant(entry, &target_path) {
                 let cwd = entry
                     .cwd
                     .clone()
@@ -405,7 +507,7 @@ fn match_by_path(
                 };
                 let candidate = DiagnosticsCandidate {
                     pid: Some(entry.pid),
-                    strategy: "canonicalPath".into(),
+                    strategy: "pathVariant".into(),
                     score: Some(1.0),
                     command: entry.command_display(),
                     cwd: entry.cwd_string(),
@@ -422,13 +524,61 @@ fn match_by_path(
                         .as_ref()
                         .map(|path| path.to_string_lossy().to_string()),
                     matched: true,
-                    reason: Some("Canonical path match".into()),
+                    reason: Some(format!("Matched {}", variant.label)),
+                    variant: Some(variant.label.clone()),
                 };
-                return Some((handle, candidate));
+                matched = Some((handle, candidate.clone(), variant.clone()));
+                diagnostics.push(candidate);
+                break;
             }
         }
+        if let Some(result) = matched {
+            return PathMatchResult {
+                hit: Some(result),
+                diagnostics,
+            };
+        } else {
+            diagnostics.push(DiagnosticsCandidate {
+                pid: None,
+                strategy: "pathVariant".into(),
+                score: None,
+                command: None,
+                cwd: Some(target_path.to_string_lossy().to_string()),
+                canonical_cwd: None,
+                pwd_env: None,
+                exe: None,
+                matched: false,
+                reason: Some("No process matched this path".into()),
+                variant: Some(variant.label.clone()),
+            });
+        }
     }
-    None
+    PathMatchResult {
+        hit: None,
+        diagnostics,
+    }
+}
+
+fn entry_matches_variant(entry: &ProcessEntry, variant: &Path) -> bool {
+    let mut candidates = Vec::new();
+    if let Some(path) = entry.canonical_cwd.as_ref() {
+        candidates.push(path);
+    }
+    if let Some(path) = entry.cwd.as_ref() {
+        candidates.push(path);
+    }
+    if let Some(path) = entry.pwd_env.as_ref() {
+        candidates.push(path);
+    }
+    if let Some(path) = entry.exe.as_ref() {
+        candidates.push(path);
+    }
+
+    candidates.into_iter().any(|path| path.starts_with(variant))
+}
+
+fn normalize_path(path: &PathBuf) -> PathBuf {
+    path.canonicalize().unwrap_or_else(|_| path.clone())
 }
 
 struct TokenMatchResult {
@@ -471,6 +621,7 @@ fn match_by_tokens(
                 .map(|path| path.to_string_lossy().to_string()),
             matched: score >= TOKEN_MATCH_THRESHOLD,
             reason: None,
+            variant: None,
         };
 
         let result = TokenMatchResult {
@@ -548,6 +699,7 @@ fn match_by_regex(
                         .map(|path| path.to_string_lossy().to_string()),
                     matched: true,
                     reason: Some(format!("Matched regex {}", pattern.as_str())),
+                    variant: None,
                 };
                 return Some((handle, candidate, pattern.as_str().to_string()));
             }
@@ -594,6 +746,7 @@ fn match_by_port_probe(
                     .map(|path| path.to_string_lossy().to_string()),
                 matched: true,
                 reason: Some(format!("Matched port {}", port)),
+                variant: None,
             };
             return Some((handle, candidate));
         }
@@ -670,12 +823,16 @@ fn canonicalize_runtime_path(path: &str) -> std::io::Result<PathBuf> {
     PathBuf::from(path).canonicalize()
 }
 
-fn detection_payload_runtime_owned(pid: Option<u32>) -> DetectionInfoPayload {
+fn detection_payload_runtime_owned(pid: Option<u32>, host: &HostContext) -> DetectionInfoPayload {
     DetectionInfoPayload {
         method: Some(DetectionMethod::RuntimeOwned.state_key().to_string()),
         reason: Some("Managed by Omne".into()),
         matched_pid: pid,
         updated_at: now_ms(),
+        variant_label: None,
+        variant_path: None,
+        host_mode: Some(host.mode_key().to_string()),
+        host_binary_path: Some(host.binary_path.to_string_lossy().to_string()),
     }
 }
 
@@ -774,5 +931,34 @@ mod tests {
         assert!((value - 1.0).abs() < f32::EPSILON);
         let partial = token_score(&tokens, "npm test");
         assert!(partial < 1.0);
+    }
+
+    #[test]
+    fn builds_dev_variants_for_runtime_path() {
+        let host = HostContext {
+            mode: HostMode::Dev,
+            binary_path: PathBuf::from("/Users/alex/Code/omne/src-tauri/target/debug/omne"),
+            product_name: "Omne".into(),
+        };
+        let root = PathBuf::from("/Users/alex/Code/omne");
+        let variants = build_path_variants(&root, &host);
+        assert!(variants
+            .iter()
+            .any(|variant| variant.path.ends_with("src-tauri/target/debug")));
+    }
+
+    #[test]
+    fn builds_packaged_variants_when_host_is_packaged() {
+        let host = HostContext {
+            mode: HostMode::Packaged,
+            binary_path: PathBuf::from("/Applications/Omne.app/Contents/MacOS/Omne"),
+            product_name: "Omne".into(),
+        };
+        let root = PathBuf::from("/Users/alex/Code/omne");
+        let variants = build_path_variants(&root, &host);
+        assert!(variants.iter().any(|variant| variant
+            .path
+            .to_string_lossy()
+            .contains("Applications/Omne.app")));
     }
 }

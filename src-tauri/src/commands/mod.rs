@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::process::Child;
 use tokio::sync::{broadcast, Mutex};
@@ -23,15 +23,17 @@ pub struct AppState {
     pub processes: Arc<Mutex<HashMap<String, RuntimeHandle>>>,
     pub log_tx: broadcast::Sender<LogPayload>,
     pub process_cache: Arc<Mutex<ProcessCache>>,
+    host_context: HostContext,
 }
 
-impl Default for AppState {
-    fn default() -> Self {
+impl AppState {
+    pub fn new(host_context: HostContext) -> Self {
         let (log_tx, _) = broadcast::channel(500);
         let state = Self {
             processes: Arc::new(Mutex::new(HashMap::new())),
             log_tx,
             process_cache: Arc::new(Mutex::new(ProcessCache::new())),
+            host_context,
         };
         state.spawn_process_watcher();
         state
@@ -70,6 +72,10 @@ impl AppState {
         let guard = self.process_cache.lock().await;
         guard.entries.clone()
     }
+
+    pub fn host_context(&self) -> HostContext {
+        self.host_context.clone()
+    }
 }
 
 pub struct ProcessCache {
@@ -83,6 +89,78 @@ impl ProcessCache {
             entries: Vec::new(),
             last_updated: std::time::Instant::now(),
         }
+    }
+}
+
+#[derive(Clone)]
+pub struct HostContext {
+    pub mode: HostMode,
+    pub binary_path: PathBuf,
+    pub product_name: String,
+}
+
+#[derive(Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum HostMode {
+    Dev,
+    Packaged,
+}
+
+impl HostContext {
+    pub fn detect(config: &tauri::Config) -> Self {
+        let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("omne"));
+        let canonical = exe.canonicalize().unwrap_or(exe);
+        let mode = if path_contains(&canonical, "target/debug") {
+            HostMode::Dev
+        } else {
+            HostMode::Packaged
+        };
+        let product_name = config
+            .product_name
+            .clone()
+            .unwrap_or_else(|| "omne".to_string());
+        Self {
+            mode,
+            binary_path: canonical,
+            product_name,
+        }
+    }
+
+    pub fn mode_key(&self) -> &'static str {
+        match self.mode {
+            HostMode::Dev => "dev",
+            HostMode::Packaged => "packaged",
+        }
+    }
+
+    pub fn bundle_name(&self) -> String {
+        format!("{}.app", self.product_name)
+    }
+
+    pub fn binary_dir(&self) -> Option<PathBuf> {
+        self.binary_path.parent().map(|path| path.to_path_buf())
+    }
+
+    pub fn bundle_root(&self) -> Option<PathBuf> {
+        self.binary_path
+            .parent()
+            .and_then(|macos| macos.parent())
+            .and_then(|contents| contents.parent())
+            .map(|root| root.to_path_buf())
+    }
+
+    pub fn resources_dir(&self) -> Option<PathBuf> {
+        self.binary_path
+            .parent()
+            .and_then(|macos| macos.parent())
+            .map(|contents| contents.join("Resources"))
+    }
+}
+
+fn path_contains(path: &Path, needle: &str) -> bool {
+    match path.to_str() {
+        Some(value) => value.contains(needle),
+        None => false,
     }
 }
 
@@ -257,6 +335,10 @@ pub struct DetectionInfoPayload {
     pub reason: Option<String>,
     pub matched_pid: Option<u32>,
     pub updated_at: i64,
+    pub variant_label: Option<String>,
+    pub variant_path: Option<String>,
+    pub host_mode: Option<String>,
+    pub host_binary_path: Option<String>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
